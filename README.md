@@ -49,7 +49,7 @@ Set both API keys so every fallback is available. Each provider HTTP attempt has
 
 Kado is accessed through its OpenAI-compatible Chat Completions API. The bot sends a stable, SHA-256 hashed Google Chat sender identifier as `safety_identifier`; the raw Google Chat sender resource name is not sent to Kado.
 
-Only the key for the selected provider is needed. Keep all API keys in Render Secrets / environment variables. Never commit them to Git.
+For the full fallback chain, configure both API keys. Keep all API keys in Render Secrets / environment variables. Never commit them to Git.
 
 ## Adaptive Google Chat polling
 
