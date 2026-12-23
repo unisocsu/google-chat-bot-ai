@@ -1,5 +1,7 @@
 import os
 import json
+import time
+import threading
 import datetime
 from flask import Flask, request, jsonify
 from google.oauth2.credentials import Credentials
@@ -11,17 +13,26 @@ from ai_providers import AIProviderError, generate_reply as generate_ai_reply
 app = Flask(__name__)
 
 # ---------------------------------------------------------------------------
-# Configuration (set these as Environment Variables in the Render dashboard)
+# Configuration
 # ---------------------------------------------------------------------------
 CLIENT_ID = os.environ["GOOGLE_CLIENT_ID"]
 CLIENT_SECRET = os.environ["GOOGLE_CLIENT_SECRET"]
 REFRESH_TOKEN = os.environ["GOOGLE_REFRESH_TOKEN"]
-SPACE_NAME = os.environ["CHAT_SPACE_NAME"]          # e.g. "spaces/AAAAxxxxxx"
-RUN_SECRET = os.environ["RUN_SECRET"]               # shared secret for /check
+SPACE_NAME = os.environ["CHAT_SPACE_NAME"]
+RUN_SECRET = os.environ["RUN_SECRET"]
 BOT_DISPLAY_NAME = os.environ.get("BOT_SENDER_NAME", "")
 
 STATE_FILE = "/tmp/last_check.json"  # ephemeral on Render; use a database later
 SCOPES = ["https://www.googleapis.com/auth/chat.messages"]
+
+IDLE_POLL_SECONDS = int(os.environ.get("IDLE_POLL_SECONDS", "60"))
+ACTIVE_POLL_SECONDS = int(os.environ.get("ACTIVE_POLL_SECONDS", "10"))
+ACTIVE_WINDOW_SECONDS = int(os.environ.get("ACTIVE_WINDOW_SECONDS", "300"))
+
+_check_lock = threading.Lock()
+_poller_thread = None
+_poller_start_lock = threading.Lock()
+_last_activity_monotonic = 0.0
 
 
 def get_chat_service():
@@ -58,15 +69,12 @@ def generate_reply(incoming_text: str, sender_id: str = "") -> str:
     return generate_ai_reply(incoming_text, sender_id=sender_id)
 
 
-@app.route("/ping")
-def ping():
-    return "ok"
+def run_check_cycle():
+    """Fetch new Chat messages and reply. Shared by /check and the poller."""
+    global _last_activity_monotonic
 
-
-@app.route("/check", methods=["POST", "GET"])
-def check():
-    if request.args.get("secret") != RUN_SECRET:
-        return jsonify({"error": "unauthorized"}), 401
+    if not _check_lock.acquire(blocking=False):
+        return {"status": "already_running", "replied_to": []}
 
     try:
         service = get_chat_service()
@@ -85,8 +93,10 @@ def check():
         )
 
         messages = result.get("messages", [])
-        replied_to = []
+        if messages:
+            _last_activity_monotonic = time.monotonic()
 
+        replied_to = []
         for msg in messages:
             sender = msg.get("sender", {})
             sender_id = sender.get("name", "")
@@ -106,7 +116,7 @@ def check():
             replied_to.append(msg.get("name"))
 
         save_last_check(now)
-        return jsonify({
+        return {
             "checked_since": last_check,
             "replied_to": replied_to,
             "provider": os.environ.get("AI_PROVIDER", "gemini").lower(),
@@ -114,7 +124,55 @@ def check():
                 "kado" if os.environ.get("AI_PROVIDER", "gemini").lower() == "kado"
                 else "gemini-3.8-flash"
             ),
-        })
+        }
+    finally:
+        _check_lock.release()
+
+
+def _poll_loop():
+    app.logger.info(
+        "Adaptive Chat polling started: idle=%ss active=%ss active_window=%ss",
+        IDLE_POLL_SECONDS, ACTIVE_POLL_SECONDS, ACTIVE_WINDOW_SECONDS,
+    )
+    while True:
+        active = (
+            _last_activity_monotonic > 0
+            and time.monotonic() - _last_activity_monotonic < ACTIVE_WINDOW_SECONDS
+        )
+        interval = ACTIVE_POLL_SECONDS if active else IDLE_POLL_SECONDS
+        time.sleep(interval)
+        try:
+            run_check_cycle()
+        except AIProviderError:
+            app.logger.exception("Background poll: AI provider request failed")
+        except Exception:
+            app.logger.exception("Background poll: Google Chat check failed")
+
+
+def start_background_poller():
+    """Start one adaptive poller in the single Gunicorn worker."""
+    global _poller_thread
+    with _poller_start_lock:
+        if _poller_thread and _poller_thread.is_alive():
+            return
+        _poller_thread = threading.Thread(
+            target=_poll_loop, name="google-chat-poller", daemon=True
+        )
+        _poller_thread.start()
+
+
+@app.route("/ping")
+def ping():
+    return "ok"
+
+
+@app.route("/check", methods=["POST", "GET"])
+def check():
+    if request.args.get("secret") != RUN_SECRET:
+        return jsonify({"error": "unauthorized"}), 401
+
+    try:
+        return jsonify(run_check_cycle())
     except AIProviderError as exc:
         app.logger.exception("AI provider request failed")
         return jsonify({"error": "ai_provider_error", "message": str(exc)}), 502
@@ -124,4 +182,5 @@ def check():
 
 
 if __name__ == "__main__":
+    start_background_poller()
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))
