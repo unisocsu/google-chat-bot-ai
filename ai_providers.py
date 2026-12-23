@@ -123,7 +123,7 @@ def generate_reply_with_metadata(incoming_text, sender_id=""):
             answer = callback()
             return {"text": answer, "provider": provider, "model": model,
                     "fallback_errors": failures}
-        except AIProviderError as exc:
+        except Exception as exc:
             failures.append({"provider": provider, "model": model, "error": str(exc)})
             return None
 
