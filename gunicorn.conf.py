@@ -14,14 +14,17 @@ capture_output = True
 
 
 def post_worker_init(worker):
-    # Use Gunicorn's own logger so this diagnostic does not depend on Flask's
-    # logger configuration or handler propagation.
-    worker.log.info(
-        "HOOK post_worker_init entered; worker_pid=%s", worker.pid
-    )
+    # Use Gunicorn's own logger so startup diagnostics do not depend on Flask.
+    worker.log.info("HOOK post_worker_init entered; worker_pid=%s", worker.pid)
     try:
-        worker.log.info("HOOK importing app.start_background_poller")
-        from app import start_background_poller
+        worker.log.info("HOOK importing Flask app and poller")
+        from app import app, start_background_poller
+
+        # Route Flask/poller logs through Gunicorn's configured handlers.
+        app.logger.handlers = worker.log.handlers
+        app.logger.setLevel(worker.log.level)
+        app.logger.propagate = False
+        app.logger.disabled = False
 
         worker.log.info("HOOK calling start_background_poller")
         start_background_poller()
