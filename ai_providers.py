@@ -12,9 +12,9 @@ DEFAULT_SYSTEM_PROMPT = (
     "אתה עוזר מועיל, מדויק וידידותי. ענה בשפה שבה המשתמש פנה אליך, "
     "אלא אם ביקש אחרת. אם אינך יודע, אמור זאת בכנות."
 )
-TIMEOUT_SECONDS = 45
-RETRYABLE_HTTP_CODES = {429, 500, 502, 503, 504}
-MAX_HTTP_ATTEMPTS = 4
+TIMEOUT_SECONDS = 20
+DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
+DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
 
 
 class AIProviderError(RuntimeError):
@@ -25,46 +25,25 @@ def _post_json(url, payload, headers=None):
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     request_headers = {"Content-Type": "application/json"}
     request_headers.update(headers or {})
-
-    for attempt in range(1, MAX_HTTP_ATTEMPTS + 1):
-        req = Request(url, data=body, headers=request_headers, method="POST")
+    req = Request(url, data=body, headers=request_headers, method="POST")
+    try:
+        with urlopen(req, timeout=TIMEOUT_SECONDS) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
         try:
-            with urlopen(req, timeout=TIMEOUT_SECONDS) as response:
-                return json.loads(response.read().decode("utf-8"))
-        except HTTPError as exc:
-            try:
-                details = exc.read().decode("utf-8", errors="replace")
-                parsed = json.loads(details)
-                message = (
-                    parsed.get("error", {}).get("message")
-                    or parsed.get("message")
-                    or "request rejected"
-                )
-            except (ValueError, AttributeError):
-                message = "request rejected"
-
-            if exc.code in RETRYABLE_HTTP_CODES and attempt < MAX_HTTP_ATTEMPTS:
-                # Retry temporary rate-limit and server-overload failures.
-                retry_after = exc.headers.get("Retry-After") if exc.headers else None
-                try:
-                    delay = min(float(retry_after), 30.0) if retry_after else 2 ** (attempt - 1)
-                except (TypeError, ValueError):
-                    delay = 2 ** (attempt - 1)
-                time.sleep(max(0.0, delay))
-                continue
-
-            raise AIProviderError(
-                "{} returned HTTP {}: {}".format(
-                    exc.code, exc.code, str(message)[:500]
-                )
-            ) from exc
-        except (URLError, TimeoutError, OSError) as exc:
-            if attempt < MAX_HTTP_ATTEMPTS:
-                time.sleep(2 ** (attempt - 1))
-                continue
-            raise AIProviderError("AI provider connection failed: {}".format(exc)) from exc
-        except (ValueError, UnicodeDecodeError) as exc:
-            raise AIProviderError("AI provider returned invalid JSON") from exc
+            details = exc.read().decode("utf-8", errors="replace")
+            parsed = json.loads(details)
+            message = (parsed.get("error", {}).get("message")
+                       or parsed.get("message") or "request rejected")
+        except (ValueError, AttributeError):
+            message = "request rejected"
+        raise AIProviderError(
+            "{} returned HTTP {}: {}".format(exc.code, exc.code, str(message)[:500])
+        ) from exc
+    except (URLError, TimeoutError, OSError) as exc:
+        raise AIProviderError("AI provider connection failed: {}".format(exc)) from exc
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise AIProviderError("AI provider returned invalid JSON") from exc
 
 
 def _opaque_user_id(sender_id):
@@ -78,7 +57,7 @@ def _generate_gemini(text, system_prompt, model):
     if not api_key:
         raise AIProviderError("GEMINI_API_KEY is not configured")
 
-    model = model or "gemini-3.8-flash"
+    model = model or DEFAULT_GEMINI_MODEL
     url = "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent".format(
         quote(model, safe="-._")
     )
@@ -131,20 +110,50 @@ def _generate_kado(text, system_prompt, model, sender_id):
     return answer.strip()
 
 
-def generate_reply(incoming_text, sender_id=""):
-    """Generate a reply using the provider selected by environment variables.
-
-    AI_PROVIDER: gemini (default) or kado.
-    AI_MODEL: optional provider-specific model ID.
-    """
-    provider = os.environ.get("AI_PROVIDER", "gemini").strip().lower()
-    model = os.environ.get("AI_MODEL", "").strip() or None
+def generate_reply_with_metadata(incoming_text, sender_id=""):
+    """Try Gemini, retry Gemini after five seconds, then Kado, then Gemini Flash-Lite."""
     system_prompt = os.environ.get("AI_SYSTEM_PROMPT", DEFAULT_SYSTEM_PROMPT)
+    primary_model = os.environ.get("AI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
+    fallback_model = (os.environ.get("GEMINI_FALLBACK_MODEL", "").strip()
+                      or DEFAULT_GEMINI_FALLBACK_MODEL)
+    failures = []
 
-    if provider == "gemini":
-        return _generate_gemini(incoming_text, system_prompt, model)
-    if provider == "kado":
-        return _generate_kado(incoming_text, system_prompt, model, sender_id)
-    raise AIProviderError(
-        "Unsupported AI_PROVIDER {!r}; choose 'gemini' or 'kado'".format(provider)
-    )
+    def attempt(provider, model, callback):
+        try:
+            answer = callback()
+            return {"text": answer, "provider": provider, "model": model,
+                    "fallback_errors": failures}
+        except AIProviderError as exc:
+            failures.append({"provider": provider, "model": model, "error": str(exc)})
+            return None
+
+    result = attempt("gemini", primary_model,
+                     lambda: _generate_gemini(incoming_text, system_prompt, primary_model))
+    if result:
+        return result
+
+    time.sleep(5)
+    result = attempt("gemini", primary_model,
+                     lambda: _generate_gemini(incoming_text, system_prompt, primary_model))
+    if result:
+        return result
+
+    kado_model = os.environ.get("KADO_MODEL", "").strip() or "kado"
+    result = attempt("kado", kado_model,
+                     lambda: _generate_kado(incoming_text, system_prompt, kado_model, sender_id))
+    if result:
+        return result
+
+    result = attempt("gemini", fallback_model,
+                     lambda: _generate_gemini(incoming_text, system_prompt, fallback_model))
+    if result:
+        return result
+
+    summary = "; ".join("{}({}): {}".format(item["provider"], item["model"], item["error"])
+                        for item in failures)
+    raise AIProviderError("All AI fallback attempts failed: " + summary[:1200])
+
+
+def generate_reply(incoming_text, sender_id=""):
+    """Compatibility wrapper returning only the generated text."""
+    return generate_reply_with_metadata(incoming_text, sender_id)["text"]
