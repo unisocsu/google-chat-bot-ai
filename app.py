@@ -33,6 +33,7 @@ _check_lock = threading.Lock()
 _poller_thread = None
 _poller_start_lock = threading.Lock()
 _last_activity_monotonic = 0.0
+_bot_sender_id = ""
 
 
 def get_chat_service():
@@ -48,20 +49,31 @@ def get_chat_service():
     return build("chat", "v1", credentials=creds)
 
 
-def load_last_check():
+def load_state():
     try:
         with open(STATE_FILE) as f:
-            return json.load(f)["last_check"]
+            state = json.load(f)
+            return state.get("last_check"), state.get("bot_sender_id", "")
     except Exception:
-        # On first run (or after a restart), look back only two minutes.
-        return (datetime.datetime.utcnow() - datetime.timedelta(minutes=2)).strftime(
-            "%Y-%m-%dT%H:%M:%SZ"
-        )
+        return None, ""
+
+
+def load_last_check():
+    last_check, saved_bot_sender_id = load_state()
+    global _bot_sender_id
+    if saved_bot_sender_id:
+        _bot_sender_id = saved_bot_sender_id
+    if last_check:
+        return last_check
+    # On first run (or after a restart), look back only two minutes.
+    return (datetime.datetime.utcnow() - datetime.timedelta(minutes=2)).strftime(
+        "%Y-%m-%dT%H:%M:%SZ"
+    )
 
 
 def save_last_check(timestamp: str):
     with open(STATE_FILE, "w") as f:
-        json.dump({"last_check": timestamp}, f)
+        json.dump({"last_check": timestamp, "bot_sender_id": _bot_sender_id}, f)
 
 
 def generate_reply(incoming_text: str, sender_id: str = "") -> str:
@@ -103,16 +115,21 @@ def run_check_cycle():
             text = msg.get("text", "")
 
             # Avoid replying to messages sent by this bot.
+            if sender_id and sender_id == _bot_sender_id:
+                continue
             if BOT_DISPLAY_NAME and BOT_DISPLAY_NAME in sender.get("displayName", ""):
                 continue
             if not text.strip():
                 continue
 
             reply_text = generate_reply(text, sender_id=sender_id)
-            service.spaces().messages().create(
+            created = service.spaces().messages().create(
                 parent=SPACE_NAME,
                 body={"text": reply_text},
             ).execute()
+            created_sender_id = created.get("sender", {}).get("name", "")
+            if created_sender_id:
+                _bot_sender_id = created_sender_id
             replied_to.append(msg.get("name"))
 
         save_last_check(now)
