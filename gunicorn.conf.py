@@ -1,4 +1,6 @@
+import logging
 import os
+import sys
 
 # One web worker is intentional: the adaptive polling thread must run only once.
 workers = 1
@@ -14,15 +16,16 @@ capture_output = True
 
 
 def post_worker_init(worker):
-    # Use Gunicorn's own logger so startup diagnostics do not depend on Flask.
+    # Use Gunicorn's own logger for hook diagnostics.
     worker.log.info("HOOK post_worker_init entered; worker_pid=%s", worker.pid)
     try:
         worker.log.info("HOOK importing Flask app and poller")
         from app import app, start_background_poller
 
-        # Route Flask/poller logs through Gunicorn's configured handlers.
-        app.logger.handlers = worker.log.handlers
-        app.logger.setLevel(worker.log.level)
+        # Flask's logger must use a normal Python stream handler. Gunicorn's
+        # Logger exposes log methods but does not expose a handlers attribute.
+        app.logger.handlers = [logging.StreamHandler(sys.stderr)]
+        app.logger.setLevel(logging.INFO)
         app.logger.propagate = False
         app.logger.disabled = False
 
