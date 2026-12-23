@@ -30,27 +30,22 @@ Set these variables in your hosting provider (for example, Render):
 
 | Variable | Required | Description |
 | --- | --- | --- |
-| `AI_PROVIDER` | No | `gemini` (default) or `kado` |
-| `AI_MODEL` | No | Model ID for the selected provider; defaults to `gemini-3.8-flash` or `kado` |
-| `GEMINI_API_KEY` | When using Gemini | Gemini API key |
-| `KADO_API_KEY` | When using Kado | Kado server-side API key |
+| `AI_MODEL` | No | Primary Gemini model; defaults to `gemini-3.8-flash` |
+| `GEMINI_FALLBACK_MODEL` | No | Last-resort Gemini model; defaults to `gemini-3.5-flash-lite` |
+| `KADO_MODEL` | No | Kado model; defaults to `kado` |
+| `GEMINI_API_KEY` | Required for Gemini attempts | Gemini API key |
+| `KADO_API_KEY` | Required for the Kado fallback | Kado server-side API key |
 | `AI_SYSTEM_PROMPT` | No | Optional system instruction; a Hebrew-friendly default is provided |
 
 Examples:
 
-**Gemini**
-```env
-AI_PROVIDER=gemini
-AI_MODEL=gemini-3.8-flash
-GEMINI_API_KEY=your-gemini-key
-```
+**Provider fallback order**
+1. Gemini using `AI_MODEL` (default `gemini-3.8-flash`).
+2. Wait 5 seconds, then retry the same Gemini model once.
+3. Kado using `KADO_MODEL` (default `kado`).
+4. Gemini using `GEMINI_FALLBACK_MODEL` (default `gemini-3.5-flash-lite`).
 
-**Kado**
-```env
-AI_PROVIDER=kado
-AI_MODEL=kado
-KADO_API_KEY=your-kado-key
-```
+Set both API keys so every fallback is available. Each provider HTTP attempt has a 20-second timeout.
 
 Kado is accessed through its OpenAI-compatible Chat Completions API. The bot sends a stable, SHA-256 hashed Google Chat sender identifier as `safety_identifier`; the raw Google Chat sender resource name is not sent to Kado.
 
@@ -72,7 +67,7 @@ Optional Render environment variables:
 | `ACTIVE_POLL_SECONDS` | `10` | Poll interval while the chat is active |
 | `ACTIVE_WINDOW_SECONDS` | `300` | How long to keep fast polling after activity |
 
-The poller runs inside the single Gunicorn worker. Keep the service at one instance and do not increase Gunicorn workers, or multiple pollers could run concurrently. The `/check?secret=...` endpoint remains available for manual checks.
+The poller runs inside the single Gunicorn worker. Keep the service at one instance and do not increase Gunicorn workers, or multiple pollers could run concurrently. The `/check` endpoint remains available for manual checks. Send the secret in an `Authorization: Bearer ...` header (or JSON body field `secret`); do not put it in the URL because request logs may expose query strings.
 
 ## Google Chat / service configuration
 
