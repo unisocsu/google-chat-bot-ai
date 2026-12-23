@@ -3,7 +3,6 @@ import json
 import os
 import unittest
 from io import BytesIO
-from urllib.error import HTTPError
 from unittest.mock import patch
 
 import ai_providers
@@ -69,26 +68,44 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(request.get_header("Authorization"), "Bearer test-kado-key")
 
     @patch("ai_providers.time.sleep")
-    @patch("ai_providers.urlopen")
-    def test_gemini_retries_temporary_503(self, mock_urlopen, mock_sleep):
-        os.environ["GEMINI_API_KEY"] = "test-gemini-key"
-        mock_urlopen.side_effect = [
-            HTTPError(
-                "https://example.test", 503, "overloaded", {},
-                BytesIO(b'{"error":{"message":"temporarily overloaded"}}'),
-            ),
-            FakeResponse({
-                "candidates": [{
-                    "content": {"parts": [{"text": "ניסיתי שוב והצלחתי"}]}
-                }]
-            }),
+    @patch("ai_providers._generate_kado")
+    @patch("ai_providers._generate_gemini")
+    def test_fallback_sequence_gemini_gemini_kado_lite(
+        self, mock_gemini, mock_kado, mock_sleep
+    ):
+        mock_gemini.side_effect = [
+            AIProviderError("primary unavailable"),
+            AIProviderError("primary still unavailable"),
+            "fallback Gemini answer",
         ]
+        mock_kado.side_effect = AIProviderError("Kado unavailable")
 
+        result = ai_providers.generate_reply_with_metadata("hello", "users/123")
+
+        self.assertEqual(result["text"], "fallback Gemini answer")
+        self.assertEqual(result["provider"], "gemini")
+        self.assertEqual(result["model"], "gemini-3.5-flash-lite")
         self.assertEqual(
-            generate_reply("היי"), "ניסיתי שוב והצלחתי"
+            [call.args[2] for call in mock_gemini.call_args_list],
+            ["gemini-3.8-flash", "gemini-3.8-flash", "gemini-3.5-flash-lite"],
         )
-        self.assertEqual(mock_urlopen.call_count, 2)
-        mock_sleep.assert_called_once_with(1)
+        mock_kado.assert_called_once()
+        mock_sleep.assert_called_once_with(5)
+
+    @patch("ai_providers._generate_kado")
+    @patch("ai_providers._generate_gemini")
+    def test_kado_is_used_after_two_gemini_failures(self, mock_gemini, mock_kado):
+        mock_gemini.side_effect = [
+            AIProviderError("first failure"),
+            AIProviderError("second failure"),
+        ]
+        mock_kado.return_value = "Kado answer"
+
+        result = ai_providers.generate_reply_with_metadata("hello")
+
+        self.assertEqual(result["text"], "Kado answer")
+        self.assertEqual(result["provider"], "kado")
+        self.assertEqual(result["model"], "kado")
 
     def test_missing_api_key_is_reported(self):
         with self.assertRaisesRegex(AIProviderError, "GEMINI_API_KEY"):
