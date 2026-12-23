@@ -8,7 +8,7 @@ from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from googleapiclient.discovery import build
 
-from ai_providers import AIProviderError, generate_reply as generate_ai_reply
+from ai_providers import AIProviderError, generate_reply_with_metadata as generate_ai_reply
 
 app = Flask(__name__)
 
@@ -77,8 +77,8 @@ def save_last_check(timestamp: str):
 
 
 def generate_reply(incoming_text: str, sender_id: str = "") -> str:
-    """Use the provider/model selected through AI_PROVIDER and AI_MODEL."""
-    return generate_ai_reply(incoming_text, sender_id=sender_id)
+    """Generate a reply through the configured AI fallback chain."""
+    return generate_ai_reply(incoming_text, sender_id=sender_id)["text"]
 
 
 def run_check_cycle():
@@ -109,6 +109,7 @@ def run_check_cycle():
             _last_activity_monotonic = time.monotonic()
 
         replied_to = []
+        ai_used = []
         for msg in messages:
             sender = msg.get("sender", {})
             sender_id = sender.get("name", "")
@@ -122,7 +123,12 @@ def run_check_cycle():
             if not text.strip():
                 continue
 
-            reply_text = generate_reply(text, sender_id=sender_id)
+            ai_result = generate_ai_reply(text, sender_id=sender_id)
+            reply_text = ai_result["text"]
+            app.logger.info(
+                "AI reply generated with provider=%s model=%s",
+                ai_result["provider"], ai_result["model"],
+            )
             created = service.spaces().messages().create(
                 parent=SPACE_NAME,
                 body={"text": reply_text},
@@ -131,16 +137,13 @@ def run_check_cycle():
             if created_sender_id:
                 _bot_sender_id = created_sender_id
             replied_to.append(msg.get("name"))
+            ai_used.append({"provider": ai_result["provider"], "model": ai_result["model"]})
 
         save_last_check(now)
         return {
             "checked_since": last_check,
             "replied_to": replied_to,
-            "provider": os.environ.get("AI_PROVIDER", "gemini").lower(),
-            "model": os.environ.get("AI_MODEL") or (
-                "kado" if os.environ.get("AI_PROVIDER", "gemini").lower() == "kado"
-                else "gemini-3.8-flash"
-            ),
+            "ai_used": ai_used,
         }
     finally:
         _check_lock.release()
@@ -185,7 +188,13 @@ def ping():
 
 @app.route("/check", methods=["POST", "GET"])
 def check():
-    if request.args.get("secret") != RUN_SECRET:
+    # Never place secrets in query strings; Render request logs include the full URL.
+    supplied_secret = request.headers.get("Authorization", "")
+    if supplied_secret.lower().startswith("bearer "):
+        supplied_secret = supplied_secret[7:].strip()
+    else:
+        supplied_secret = (request.get_json(silent=True) or {}).get("secret", "")
+    if supplied_secret != RUN_SECRET:
         return jsonify({"error": "unauthorized"}), 401
 
     try:
