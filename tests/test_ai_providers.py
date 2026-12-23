@@ -2,6 +2,8 @@ import hashlib
 import json
 import os
 import unittest
+from io import BytesIO
+from urllib.error import HTTPError
 from unittest.mock import patch
 
 import ai_providers
@@ -65,6 +67,28 @@ class ProviderTests(unittest.TestCase):
         )
         self.assertNotIn("users/123456", request.data.decode("utf-8"))
         self.assertEqual(request.get_header("Authorization"), "Bearer test-kado-key")
+
+    @patch("ai_providers.time.sleep")
+    @patch("ai_providers.urlopen")
+    def test_gemini_retries_temporary_503(self, mock_urlopen, mock_sleep):
+        os.environ["GEMINI_API_KEY"] = "test-gemini-key"
+        mock_urlopen.side_effect = [
+            HTTPError(
+                "https://example.test", 503, "overloaded", {},
+                BytesIO(b'{"error":{"message":"temporarily overloaded"}}'),
+            ),
+            FakeResponse({
+                "candidates": [{
+                    "content": {"parts": [{"text": "ניסיתי שוב והצלחתי"}]}
+                }]
+            }),
+        ]
+
+        self.assertEqual(
+            generate_reply("היי"), "ניסיתי שוב והצלחתי"
+        )
+        self.assertEqual(mock_urlopen.call_count, 2)
+        mock_sleep.assert_called_once_with(1)
 
     def test_missing_api_key_is_reported(self):
         with self.assertRaisesRegex(AIProviderError, "GEMINI_API_KEY"):
