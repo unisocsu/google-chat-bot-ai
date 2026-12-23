@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -12,6 +13,8 @@ DEFAULT_SYSTEM_PROMPT = (
     "אלא אם ביקש אחרת. אם אינך יודע, אמור זאת בכנות."
 )
 TIMEOUT_SECONDS = 45
+RETRYABLE_HTTP_CODES = {429, 500, 502, 503, 504}
+MAX_HTTP_ATTEMPTS = 4
 
 
 class AIProviderError(RuntimeError):
@@ -22,30 +25,46 @@ def _post_json(url, payload, headers=None):
     body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     request_headers = {"Content-Type": "application/json"}
     request_headers.update(headers or {})
-    req = Request(url, data=body, headers=request_headers, method="POST")
-    try:
-        with urlopen(req, timeout=TIMEOUT_SECONDS) as response:
-            return json.loads(response.read().decode("utf-8"))
-    except HTTPError as exc:
+
+    for attempt in range(1, MAX_HTTP_ATTEMPTS + 1):
+        req = Request(url, data=body, headers=request_headers, method="POST")
         try:
-            details = exc.read().decode("utf-8", errors="replace")
-            parsed = json.loads(details)
-            message = (
-                parsed.get("error", {}).get("message")
-                or parsed.get("message")
-                or "request rejected"
-            )
-        except (ValueError, AttributeError):
-            message = "request rejected"
-        raise AIProviderError(
-            "{} returned HTTP {}: {}".format(
-                exc.code, exc.code, str(message)[:500]
-            )
-        ) from exc
-    except (URLError, TimeoutError, OSError) as exc:
-        raise AIProviderError("AI provider connection failed: {}".format(exc)) from exc
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise AIProviderError("AI provider returned invalid JSON") from exc
+            with urlopen(req, timeout=TIMEOUT_SECONDS) as response:
+                return json.loads(response.read().decode("utf-8"))
+        except HTTPError as exc:
+            try:
+                details = exc.read().decode("utf-8", errors="replace")
+                parsed = json.loads(details)
+                message = (
+                    parsed.get("error", {}).get("message")
+                    or parsed.get("message")
+                    or "request rejected"
+                )
+            except (ValueError, AttributeError):
+                message = "request rejected"
+
+            if exc.code in RETRYABLE_HTTP_CODES and attempt < MAX_HTTP_ATTEMPTS:
+                # Retry temporary rate-limit and server-overload failures.
+                retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                try:
+                    delay = min(float(retry_after), 30.0) if retry_after else 2 ** (attempt - 1)
+                except (TypeError, ValueError):
+                    delay = 2 ** (attempt - 1)
+                time.sleep(max(0.0, delay))
+                continue
+
+            raise AIProviderError(
+                "{} returned HTTP {}: {}".format(
+                    exc.code, exc.code, str(message)[:500]
+                )
+            ) from exc
+        except (URLError, TimeoutError, OSError) as exc:
+            if attempt < MAX_HTTP_ATTEMPTS:
+                time.sleep(2 ** (attempt - 1))
+                continue
+            raise AIProviderError("AI provider connection failed: {}".format(exc)) from exc
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise AIProviderError("AI provider returned invalid JSON") from exc
 
 
 def _opaque_user_id(sender_id):
