@@ -56,13 +56,31 @@ Kado is accessed through its OpenAI-compatible Chat Completions API. The bot sen
 
 Only the key for the selected provider is needed. Keep all API keys in Render Secrets / environment variables. Never commit them to Git.
 
+## Adaptive Google Chat polling
+
+The service now checks Google Chat automatically; you no longer need to open `/check` manually.
+
+- Idle chat: check once every 60 seconds.
+- Active chat: check every 10 seconds.
+- Activity keeps the fast interval active for 5 minutes after the most recently observed message; then it returns to the 60-second interval.
+
+Optional Render environment variables:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `IDLE_POLL_SECONDS` | `60` | Poll interval while the chat is idle |
+| `ACTIVE_POLL_SECONDS` | `10` | Poll interval while the chat is active |
+| `ACTIVE_WINDOW_SECONDS` | `300` | How long to keep fast polling after activity |
+
+The poller runs inside the single Gunicorn worker. Keep the service at one instance and do not increase Gunicorn workers, or multiple pollers could run concurrently. The `/check?secret=...` endpoint remains available for manual checks.
+
 ## Google Chat / service configuration
 
 The service also accepts:
 
 - `BOT_SENDER_NAME` (optional; display name used to skip the bot's own messages)
 
-The `/ping` endpoint returns `ok`. Call `/check?secret=YOUR_RUN_SECRET` from your scheduler.
+The `/ping` endpoint returns `ok`.
 
 ## Local checks and running
 
@@ -76,7 +94,7 @@ Run the service with:
 
 ```bash
 pip install -r requirements.txt
-python app.py
+gunicorn --config gunicorn.conf.py app:app
 ```
 
 The current message checkpoint is stored in `/tmp/last_check.json`, which is ephemeral on Render. A persistent checkpoint store and stronger message de-duplication should be added before relying on this for high-volume or restart-sensitive workloads.
