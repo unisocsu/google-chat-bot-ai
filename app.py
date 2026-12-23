@@ -20,7 +20,6 @@ CLIENT_SECRET = os.environ["GOOGLE_CLIENT_SECRET"]
 REFRESH_TOKEN = os.environ["GOOGLE_REFRESH_TOKEN"]
 SPACE_NAME = os.environ["CHAT_SPACE_NAME"]
 RUN_SECRET = os.environ["RUN_SECRET"]
-BOT_DISPLAY_NAME = os.environ.get("BOT_SENDER_NAME", "")
 
 STATE_FILE = "/tmp/last_check.json"  # ephemeral on Render; use a database later
 SCOPES = ["https://www.googleapis.com/auth/chat.messages"]
@@ -36,7 +35,6 @@ _check_lock = threading.Lock()
 _poller_thread = None
 _poller_start_lock = threading.Lock()
 _last_activity_monotonic = 0.0
-_bot_sender_id = ""
 _processed_message_names = set()
 
 
@@ -59,20 +57,15 @@ def load_state():
             state = json.load(f)
             return (
                 state.get("last_check"),
-                state.get("bot_sender_id", ""),
                 state.get("processed_message_names", []),
             )
     except Exception:
-        return None, "", []
+        return None, []
 
 
 def load_last_check():
-    last_check, saved_bot_sender_id, processed_names = load_state()
-    global _processed_message_names
+    last_check, processed_names = load_state()
     _processed_message_names.update(processed_names)
-    global _bot_sender_id
-    if saved_bot_sender_id:
-        _bot_sender_id = saved_bot_sender_id
     if last_check:
         return last_check
     # On first run (or after a restart), look back only two minutes.
@@ -87,7 +80,6 @@ def save_last_check(timestamp: str):
     with open(STATE_FILE, "w") as f:
         json.dump({
             "last_check": timestamp,
-            "bot_sender_id": _bot_sender_id,
             "processed_message_names": processed_names,
         }, f)
 
@@ -99,7 +91,7 @@ def generate_reply(incoming_text: str, sender_id: str = "") -> str:
 
 def run_check_cycle():
     """Fetch new Chat messages and reply. Shared by /check and the poller."""
-    global _last_activity_monotonic, _bot_sender_id
+    global _last_activity_monotonic
 
     if not _check_lock.acquire(blocking=False):
         app.logger.warning("Chat check skipped: another check cycle is already running")
@@ -156,14 +148,12 @@ def run_check_cycle():
                 app.logger.info("Chat message skipped (already processed): %s", message_name)
                 continue
 
-            # Avoid replying to messages sent by this bot.
-            if sender_id and sender_id == _bot_sender_id:
+            # Google Chat identifies actual Chat app messages with sender.type=BOT.
+            # Messages created with user OAuth have sender.type=HUMAN and may share
+            # the same sender ID as the person chatting; never filter by sender ID.
+            if sender.get("type") == "BOT":
                 _processed_message_names.add(message_name)
-                app.logger.info("Chat message skipped (own bot message): %s", message_name)
-                continue
-            if BOT_DISPLAY_NAME and BOT_DISPLAY_NAME in sender.get("displayName", ""):
-                app.logger.info("Chat message skipped (configured bot display name): %s", message_name)
-                _processed_message_names.add(message_name)
+                app.logger.info("Chat message skipped (Google Chat BOT sender): %s", message_name)
                 continue
             if not text.strip():
                 app.logger.info("Chat message skipped (empty text): %s", message_name)
@@ -181,9 +171,6 @@ def run_check_cycle():
                 parent=SPACE_NAME,
                 body={"text": reply_text},
             ).execute()
-            created_sender_id = created.get("sender", {}).get("name", "")
-            if created_sender_id:
-                _bot_sender_id = created_sender_id
             created_message_name = created.get("name")
             if created_message_name:
                 _processed_message_names.add(created_message_name)
