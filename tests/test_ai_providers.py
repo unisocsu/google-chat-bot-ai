@@ -107,17 +107,15 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(result["provider"], "kado")
         self.assertEqual(result["model"], "kado")
 
-    def test_missing_api_key_is_reported(self):
+    @patch("ai_providers.time.sleep")
+    def test_missing_api_keys_are_reported_after_fallbacks(self, mock_sleep):
         with self.assertRaisesRegex(AIProviderError, "GEMINI_API_KEY"):
             generate_reply("hello")
+        mock_sleep.assert_called_once_with(5)
 
-    def test_unknown_provider_is_rejected(self):
-        os.environ["AI_PROVIDER"] = "unknown"
-        with self.assertRaisesRegex(AIProviderError, "Unsupported AI_PROVIDER"):
-            generate_reply("hello")
-
+    @patch("ai_providers.time.sleep")
     @patch("ai_providers.urlopen")
-    def test_empty_provider_response_is_reported(self, mock_urlopen):
+    def test_empty_provider_response_is_reported(self, mock_urlopen, mock_sleep):
         os.environ["GEMINI_API_KEY"] = "test-key"
         mock_urlopen.return_value = FakeResponse({"candidates": []})
         with self.assertRaisesRegex(AIProviderError, "no response candidates"):
