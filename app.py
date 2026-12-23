@@ -86,11 +86,16 @@ def run_check_cycle():
     global _last_activity_monotonic, _bot_sender_id
 
     if not _check_lock.acquire(blocking=False):
+        app.logger.warning("Chat check skipped: another check cycle is already running")
         return {"status": "already_running", "replied_to": []}
 
+    cycle_started = time.monotonic()
+    app.logger.info("Chat check cycle started")
     try:
+        app.logger.info("Chat check: refreshing Google credentials and connecting to Chat API")
         service = get_chat_service()
         last_check = load_last_check()
+        app.logger.info("Chat check: fetching messages newer than %s in space %s", last_check, SPACE_NAME)
         now = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
 
         result = (
@@ -105,6 +110,7 @@ def run_check_cycle():
         )
 
         messages = result.get("messages", [])
+        app.logger.info("Chat check: Google Chat returned %s message(s)", len(messages))
         if messages:
             _last_activity_monotonic = time.monotonic()
 
@@ -116,13 +122,18 @@ def run_check_cycle():
             text = msg.get("text", "")
 
             # Avoid replying to messages sent by this bot.
+            message_name = msg.get("name", "<unknown>")
             if sender_id and sender_id == _bot_sender_id:
+                app.logger.info("Chat message skipped (own bot message): %s", message_name)
                 continue
             if BOT_DISPLAY_NAME and BOT_DISPLAY_NAME in sender.get("displayName", ""):
+                app.logger.info("Chat message skipped (configured bot display name): %s", message_name)
                 continue
             if not text.strip():
+                app.logger.info("Chat message skipped (empty text): %s", message_name)
                 continue
 
+            app.logger.info("New incoming Chat message found: %s; generating AI reply", message_name)
             ai_result = generate_ai_reply(text, sender_id=sender_id)
             reply_text = ai_result["text"]
             app.logger.info(
@@ -138,13 +149,21 @@ def run_check_cycle():
                 _bot_sender_id = created_sender_id
             replied_to.append(msg.get("name"))
             ai_used.append({"provider": ai_result["provider"], "model": ai_result["model"]})
+            app.logger.info("Reply successfully sent to Google Chat for message %s", message_name)
 
         save_last_check(now)
+        app.logger.info(
+            "Chat check cycle completed: found=%s replied=%s duration=%.2fs",
+            len(messages), len(replied_to), time.monotonic() - cycle_started,
+        )
         return {
             "checked_since": last_check,
             "replied_to": replied_to,
             "ai_used": ai_used,
         }
+    except Exception:
+        app.logger.exception("Chat check cycle failed")
+        raise
     finally:
         _check_lock.release()
 
@@ -160,8 +179,11 @@ def _poll_loop():
             and time.monotonic() - _last_activity_monotonic < ACTIVE_WINDOW_SECONDS
         )
         interval = ACTIVE_POLL_SECONDS if active else IDLE_POLL_SECONDS
+        mode = "active" if active else "idle"
+        app.logger.info("Poller sleeping for %ss before next check (mode=%s)", interval, mode)
         time.sleep(interval)
         try:
+            app.logger.info("Poller waking up; starting scheduled Chat check")
             run_check_cycle()
         except AIProviderError:
             app.logger.exception("Background poll: AI provider request failed")
@@ -179,6 +201,7 @@ def start_background_poller():
             target=_poll_loop, name="google-chat-poller", daemon=True
         )
         _poller_thread.start()
+        app.logger.info("Background polling thread launched (thread=%s)", _poller_thread.name)
 
 
 @app.route("/ping")
