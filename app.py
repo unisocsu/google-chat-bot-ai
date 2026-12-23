@@ -28,12 +28,16 @@ SCOPES = ["https://www.googleapis.com/auth/chat.messages"]
 IDLE_POLL_SECONDS = int(os.environ.get("IDLE_POLL_SECONDS", "60"))
 ACTIVE_POLL_SECONDS = int(os.environ.get("ACTIVE_POLL_SECONDS", "10"))
 ACTIVE_WINDOW_SECONDS = int(os.environ.get("ACTIVE_WINDOW_SECONDS", "300"))
+# Re-read a short overlap to tolerate delayed Google Chat indexing.
+MESSAGE_OVERLAP_SECONDS = int(os.environ.get("MESSAGE_OVERLAP_SECONDS", "120"))
+MAX_PROCESSED_MESSAGE_IDS = 1000
 
 _check_lock = threading.Lock()
 _poller_thread = None
 _poller_start_lock = threading.Lock()
 _last_activity_monotonic = 0.0
 _bot_sender_id = ""
+_processed_message_names = set()
 
 
 def get_chat_service():
@@ -53,13 +57,19 @@ def load_state():
     try:
         with open(STATE_FILE) as f:
             state = json.load(f)
-            return state.get("last_check"), state.get("bot_sender_id", "")
+            return (
+                state.get("last_check"),
+                state.get("bot_sender_id", ""),
+                state.get("processed_message_names", []),
+            )
     except Exception:
-        return None, ""
+        return None, "", []
 
 
 def load_last_check():
-    last_check, saved_bot_sender_id = load_state()
+    last_check, saved_bot_sender_id, processed_names = load_state()
+    global _processed_message_names
+    _processed_message_names.update(processed_names)
     global _bot_sender_id
     if saved_bot_sender_id:
         _bot_sender_id = saved_bot_sender_id
@@ -72,8 +82,14 @@ def load_last_check():
 
 
 def save_last_check(timestamp: str):
+    # Keep a bounded de-duplication window alongside the time checkpoint.
+    processed_names = sorted(_processed_message_names)[-MAX_PROCESSED_MESSAGE_IDS:]
     with open(STATE_FILE, "w") as f:
-        json.dump({"last_check": timestamp, "bot_sender_id": _bot_sender_id}, f)
+        json.dump({
+            "last_check": timestamp,
+            "bot_sender_id": _bot_sender_id,
+            "processed_message_names": processed_names,
+        }, f)
 
 
 def generate_reply(incoming_text: str, sender_id: str = "") -> str:
@@ -95,22 +111,35 @@ def run_check_cycle():
         app.logger.info("Chat check: refreshing Google credentials and connecting to Chat API")
         service = get_chat_service()
         last_check = load_last_check()
-        app.logger.info("Chat check: fetching messages newer than %s in space %s", last_check, SPACE_NAME)
         now = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
-
-        result = (
-            service.spaces()
-            .messages()
-            .list(
-                parent=SPACE_NAME,
-                filter=f'createTime > "{last_check}"',
-                orderBy="createTime asc",
-            )
-            .execute()
+        filter_start = (
+            datetime.datetime.strptime(last_check, "%Y-%m-%dT%H:%M:%SZ")
+            - datetime.timedelta(seconds=MESSAGE_OVERLAP_SECONDS)
+        ).strftime("%Y-%m-%dT%H:%M:%SZ")
+        app.logger.info(
+            "Chat check: fetching messages newer than %s (checkpoint=%s overlap=%ss) in space %s",
+            filter_start, last_check, MESSAGE_OVERLAP_SECONDS, SPACE_NAME,
         )
 
-        messages = result.get("messages", [])
-        app.logger.info("Chat check: Google Chat returned %s message(s)", len(messages))
+        # Read every page; otherwise a busy space can silently truncate results.
+        messages = []
+        page_token = None
+        while True:
+            list_args = {
+                "parent": SPACE_NAME,
+                "filter": f'createTime > "{filter_start}"',
+                "orderBy": "createTime asc",
+                "pageSize": 1000,
+            }
+            if page_token:
+                list_args["pageToken"] = page_token
+            result = service.spaces().messages().list(**list_args).execute()
+            messages.extend(result.get("messages", []))
+            page_token = result.get("nextPageToken")
+            if not page_token:
+                break
+
+        app.logger.info("Chat check: Google Chat returned %s message(s) across all pages", len(messages))
         if messages:
             _last_activity_monotonic = time.monotonic()
 
@@ -121,16 +150,24 @@ def run_check_cycle():
             sender_id = sender.get("name", "")
             text = msg.get("text", "")
 
-            # Avoid replying to messages sent by this bot.
+            # Avoid reprocessing messages returned by the overlap window.
             message_name = msg.get("name", "<unknown>")
+            if message_name in _processed_message_names:
+                app.logger.info("Chat message skipped (already processed): %s", message_name)
+                continue
+
+            # Avoid replying to messages sent by this bot.
             if sender_id and sender_id == _bot_sender_id:
+                _processed_message_names.add(message_name)
                 app.logger.info("Chat message skipped (own bot message): %s", message_name)
                 continue
             if BOT_DISPLAY_NAME and BOT_DISPLAY_NAME in sender.get("displayName", ""):
                 app.logger.info("Chat message skipped (configured bot display name): %s", message_name)
+                _processed_message_names.add(message_name)
                 continue
             if not text.strip():
                 app.logger.info("Chat message skipped (empty text): %s", message_name)
+                _processed_message_names.add(message_name)
                 continue
 
             app.logger.info("New incoming Chat message found: %s; generating AI reply", message_name)
@@ -147,6 +184,10 @@ def run_check_cycle():
             created_sender_id = created.get("sender", {}).get("name", "")
             if created_sender_id:
                 _bot_sender_id = created_sender_id
+            created_message_name = created.get("name")
+            if created_message_name:
+                _processed_message_names.add(created_message_name)
+            _processed_message_names.add(message_name)
             replied_to.append(msg.get("name"))
             ai_used.append({"provider": ai_result["provider"], "model": ai_result["model"]})
             app.logger.info("Reply successfully sent to Google Chat for message %s", message_name)
