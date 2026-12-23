@@ -6,6 +6,8 @@ from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from googleapiclient.discovery import build
 
+from ai_providers import AIProviderError, generate_reply as generate_ai_reply
+
 app = Flask(__name__)
 
 # ---------------------------------------------------------------------------
@@ -15,15 +17,10 @@ CLIENT_ID = os.environ["GOOGLE_CLIENT_ID"]
 CLIENT_SECRET = os.environ["GOOGLE_CLIENT_SECRET"]
 REFRESH_TOKEN = os.environ["GOOGLE_REFRESH_TOKEN"]
 SPACE_NAME = os.environ["CHAT_SPACE_NAME"]          # e.g. "spaces/AAAAxxxxxx"
-RUN_SECRET = os.environ["RUN_SECRET"]               # shared secret so only your
-                                                     # own cron can trigger /check
-BOT_DISPLAY_NAME = os.environ.get("BOT_SENDER_NAME", "")  # optional, used to avoid replying to yourself
+RUN_SECRET = os.environ["RUN_SECRET"]               # shared secret for /check
+BOT_DISPLAY_NAME = os.environ.get("BOT_SENDER_NAME", "")
 
-STATE_FILE = "/tmp/last_check.json"  # NOTE: ephemeral on Render free tier —
-                                      # resets on redeploy/restart. Good enough
-                                      # for a "don't double-reply" guard, not
-                                      # for permanent history.
-
+STATE_FILE = "/tmp/last_check.json"  # ephemeral on Render; use a database later
 SCOPES = ["https://www.googleapis.com/auth/chat.messages"]
 
 
@@ -36,7 +33,7 @@ def get_chat_service():
         client_secret=CLIENT_SECRET,
         scopes=SCOPES,
     )
-    creds.refresh(GoogleAuthRequest())  # exchange refresh_token for a fresh access token
+    creds.refresh(GoogleAuthRequest())
     return build("chat", "v1", credentials=creds)
 
 
@@ -45,8 +42,7 @@ def load_last_check():
         with open(STATE_FILE) as f:
             return json.load(f)["last_check"]
     except Exception:
-        # first run ever (or state lost after a restart): look back 2 minutes only,
-        # so we don't flood-reply to the entire history of the space.
+        # On first run (or after a restart), look back only two minutes.
         return (datetime.datetime.utcnow() - datetime.timedelta(minutes=2)).strftime(
             "%Y-%m-%dT%H:%M:%SZ"
         )
@@ -57,66 +53,74 @@ def save_last_check(timestamp: str):
         json.dump({"last_check": timestamp}, f)
 
 
-def generate_reply(incoming_text: str) -> str:
-    """
-    Placeholder reply logic.
-    Replace this with a call to Gemini / Cloudflare Workers AI, same as in
-    your other projects (hebrew-singing-music, cloudflare-ai-chat-line),
-    if you want an actual AI-generated answer instead of an echo.
-    """
-    return f"קיבלתי: {incoming_text}"
+def generate_reply(incoming_text: str, sender_id: str = "") -> str:
+    """Use the provider/model selected through AI_PROVIDER and AI_MODEL."""
+    return generate_ai_reply(incoming_text, sender_id=sender_id)
 
 
 @app.route("/ping")
 def ping():
-    # Hit this every minute by your external scheduler (cron-job.org) too,
-    # it's a cheap no-op that also keeps the free Render instance awake.
     return "ok"
 
 
 @app.route("/check", methods=["POST", "GET"])
 def check():
-    # Protect the endpoint: only your own scheduler should be able to trigger it
     if request.args.get("secret") != RUN_SECRET:
         return jsonify({"error": "unauthorized"}), 401
 
-    service = get_chat_service()
-    last_check = load_last_check()
-    now = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+    try:
+        service = get_chat_service()
+        last_check = load_last_check()
+        now = datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
 
-    result = (
-        service.spaces()
-        .messages()
-        .list(
-            parent=SPACE_NAME,
-            filter=f'createTime > "{last_check}"',
-            orderBy="createTime asc",
+        result = (
+            service.spaces()
+            .messages()
+            .list(
+                parent=SPACE_NAME,
+                filter=f'createTime > "{last_check}"',
+                orderBy="createTime asc",
+            )
+            .execute()
         )
-        .execute()
-    )
 
-    messages = result.get("messages", [])
-    replied_to = []
+        messages = result.get("messages", [])
+        replied_to = []
 
-    for msg in messages:
-        sender = msg.get("sender", {}).get("name", "")
-        text = msg.get("text", "")
+        for msg in messages:
+            sender = msg.get("sender", {})
+            sender_id = sender.get("name", "")
+            text = msg.get("text", "")
 
-        # Don't reply to our own previous replies (would create an infinite loop)
-        if BOT_DISPLAY_NAME and BOT_DISPLAY_NAME in msg.get("sender", {}).get(
-            "displayName", ""
-        ):
-            continue
+            # Avoid replying to messages sent by this bot.
+            if BOT_DISPLAY_NAME and BOT_DISPLAY_NAME in sender.get("displayName", ""):
+                continue
+            if not text.strip():
+                continue
 
-        reply_text = generate_reply(text)
-        service.spaces().messages().create(
-            parent=SPACE_NAME,
-            body={"text": reply_text},
-        ).execute()
-        replied_to.append(msg.get("name"))
+            reply_text = generate_reply(text, sender_id=sender_id)
+            service.spaces().messages().create(
+                parent=SPACE_NAME,
+                body={"text": reply_text},
+            ).execute()
+            replied_to.append(msg.get("name"))
 
-    save_last_check(now)
-    return jsonify({"checked_since": last_check, "replied_to": replied_to})
+        save_last_check(now)
+        return jsonify({
+            "checked_since": last_check,
+            "replied_to": replied_to,
+            "provider": os.environ.get("AI_PROVIDER", "gemini").lower(),
+            "model": os.environ.get("AI_MODEL") or (
+                "kado" if os.environ.get("AI_PROVIDER", "gemini").lower() == "kado"
+                else "gemini-3.8-flash"
+            ),
+        })
+    except AIProviderError as exc:
+        app.logger.exception("AI provider request failed")
+        return jsonify({"error": "ai_provider_error", "message": str(exc)}), 502
+    except Exception:
+        app.logger.exception("Google Chat check failed")
+        return jsonify({"error": "chat_check_failed"}), 502
 
 
 if __name__ == "__main__":
