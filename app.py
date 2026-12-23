@@ -83,7 +83,7 @@ def generate_reply(incoming_text: str, sender_id: str = "") -> str:
 
 def run_check_cycle():
     """Fetch new Chat messages and reply. Shared by /check and the poller."""
-    global _last_activity_monotonic
+    global _last_activity_monotonic, _bot_sender_id
 
     if not _check_lock.acquire(blocking=False):
         return {"status": "already_running", "replied_to": []}
