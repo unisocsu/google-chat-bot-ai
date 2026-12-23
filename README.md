@@ -2,6 +2,28 @@
 
 A small Flask service that checks a Google Chat space and replies using a selectable AI provider.
 
+## Generate Google Chat credentials
+
+Run the OAuth helper on your own computer (not on Render):
+
+1. In Google Cloud Console, enable the Google Chat API and create an OAuth client of type **Desktop app**.
+2. Download the client JSON and save it beside `get_refresh_token.py` as `client_secret.json`.
+3. Install the helper dependency and run it:
+
+   ```bash
+   pip install google-auth-oauthlib
+   python get_refresh_token.py
+   ```
+
+4. A browser opens for Google sign-in and consent. The script writes a local `.env` file containing `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REFRESH_TOKEN`, `CHAT_SPACE_NAME`, and a newly generated `RUN_SECRET`.
+5. Copy those values into your Render service's Environment settings. The script does **not** connect to Render or upload secrets automatically.
+
+The target space is configured in the script as:
+`https://chat.google.com/app/chat/AAQAbC_I6Fo`
+and is converted to the Google Chat API resource name `spaces/AAQAbC_I6Fo`.
+
+The helper refuses to overwrite an existing `.env` unless you run it with `--force`. It creates the file with owner-only permissions where supported. Both `.env` and `client_secret.json` are listed in `.gitignore`; never commit or share them.
+
 ## AI provider configuration
 
 Set these variables in your hosting provider (for example, Render):
@@ -36,18 +58,13 @@ Only the key for the selected provider is needed. Keep all API keys in Render Se
 
 ## Google Chat / service configuration
 
-The existing Google Chat integration also requires:
+The service also accepts:
 
-- `GOOGLE_CLIENT_ID`
-- `GOOGLE_CLIENT_SECRET`
-- `GOOGLE_REFRESH_TOKEN`
-- `CHAT_SPACE_NAME` (for example, `spaces/AAAA...`)
-- `RUN_SECRET` (a strong random secret used to protect `/check`)
 - `BOT_SENDER_NAME` (optional; display name used to skip the bot's own messages)
 
 The `/ping` endpoint returns `ok`. Call `/check?secret=YOUR_RUN_SECRET` from your scheduler.
 
-## Local checks
+## Local checks and running
 
 Run the provider unit tests without making network calls:
 
