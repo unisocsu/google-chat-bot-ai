@@ -132,11 +132,11 @@ class ImageGenerationTests(unittest.TestCase):
         self.assertIn("multipart/form-data; boundary=", request.get_header("Content-type"))
         body = request.data
         self.assertIn(b'name="imageFile"; filename="input.png"', body)
-        self.assertIn(b'name="removeBackground"\\r\\n\\r\\nfalse', body)
-        self.assertIn(b'name="referenceBox"\\r\\n\\r\\noriginalImage', body)
-        self.assertIn(b'name="editWithAI.mode"\\r\\n\\r\\nai.auto', body)
-        self.assertIn(b'name="editWithAI.prompt"\\r\\n\\r\\nadd a blue hat', body)
-        self.assertIn(b'name="export.format"\\r\\n\\r\\njpeg', body)
+        self.assertIn(b'name="removeBackground"\r\n\r\nfalse', body)
+        self.assertIn(b'name="referenceBox"\r\n\r\noriginalImage', body)
+        self.assertIn(b'name="editWithAI.mode"\r\n\r\nai.auto', body)
+        self.assertIn(b'name="editWithAI.prompt"\r\n\r\nadd a blue hat', body)
+        self.assertIn(b'name="export.format"\r\n\r\njpeg', body)
         self.assertIn(original, body)
         self.assertEqual(mock_urlopen.call_count, 1)
 
