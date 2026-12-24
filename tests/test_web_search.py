@@ -164,6 +164,7 @@ class WebSearchTests(unittest.TestCase):
             {"tavily", "exa", "firecrawl", "parallel", "tinyfish", "brave"},
         )
 
+    @patch.dict(os.environ, {"TAVILY_API_KEY": "test-tavily-key", "BRAVE_SEARCH_API_KEY": "test-brave-key"}, clear=True)
     @patch("web_search.search_brave", side_effect=web_search.WebSearchError("Brave unavailable"))
     @patch("web_search.search_firecrawl", return_value={"results": []})
     @patch("web_search.search_web")
