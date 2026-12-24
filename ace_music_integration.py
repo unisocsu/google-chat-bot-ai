@@ -42,9 +42,12 @@ def format_audio_reply(audio_url: str) -> str:
     parsed = urlparse(audio_url)
     if (
         parsed.scheme != "https"
-        or parsed.hostname != "acemusic.ai"
-        or not parsed.path.startswith("/data/")
         or not parsed.path.lower().endswith(".mp3")
+        or not (
+            (parsed.hostname == "acemusic.ai" and parsed.path.startswith("/data/"))
+            or (parsed.hostname or "").endswith(".r2.cloudflarestorage.com")
+            or parsed.hostname == "r2.cloudflarestorage.com"
+        )
     ):
         raise ExtractionError("The resolved audio URL did not pass the public ACE Music URL check.")
     return "🎵 הנה קישור ישיר לשיר:\n" + audio_url
