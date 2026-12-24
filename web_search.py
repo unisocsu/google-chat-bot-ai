@@ -12,13 +12,13 @@ MAX_RESULTS = 5
 MAX_CONTENT_CHARS = 1800
 
 _SEARCH_PATTERNS = [
-    r"\\b(search|look\\s+up|find\\s+online|on\\s+the\\s+web|latest|current|today|right\\s+now|recent|news|price|release\\s+date|who\\s+is|what\\s+happened|when\\s+is|where\\s+is|how\\s+much)\\b",
+    r"\b(search|look\s+up|find\s+online|on\s+the\s+web|latest|current|today|right\s+now|recent|news|price|release\s+date|who\s+is|what\s+happened|when\s+is|where\s+is|how\s+much)\b",
     r"חפש|חיפוש|באינטרנט|עדכני|עדכון|היום|עכשיו|כרגע|חדשות|מחיר|כמה עולה|מי זה|מי היא|מה קרה|מתי|איפה|מה חדש|נכון להיום|לאחרונה|האחרון|האחרונה|אחרון|אחרונה|החדש ביותר|החדשה ביותר|הכי חדש|הכי חדשה|יצא לאחרונה|אלבום חדש",
 ]
 _SEARCH_RE = re.compile("|".join("(?:{})".format(p) for p in _SEARCH_PATTERNS), re.IGNORECASE)
 _TRIVIAL_RE = re.compile(
     r"^(היי|שלום|אהלן|תודה|תודה רבה|סבבה|אוקיי|אוקי|כן|לא|מעולה|בוקר טוב|ערב טוב|"
-    r"hi|hello|hey|thanks|thank you|ok|okay|yes|no|great)[.!?\\s]*$",
+    r"hi|hello|hey|thanks|thank you|ok|okay|yes|no|great)[.!?\s]*$",
     re.IGNORECASE,
 )
 
@@ -102,12 +102,12 @@ def format_search_context(search_result):
     ]
     for index, item in enumerate(results, 1):
         blocks.append(
-            "[{}] {}\\nURL: {}\\nPublished: {}\\nSnippet: {}".format(
+            "[{}] {}\nURL: {}\nPublished: {}\nSnippet: {}".format(
                 index, item["title"], item["url"],
                 item.get("published_date") or "unknown", item["content"]
             )
         )
-    return "\\n\\n".join(blocks), results
+    return "\n\n".join(blocks), results
 
 
 def append_source_links(answer, sources):
@@ -116,4 +116,4 @@ def append_source_links(answer, sources):
     lines = ["", "מקורות:"]
     for index, item in enumerate(sources, 1):
         lines.append("[{}] {} — {}".format(index, item["title"], item["url"]))
-    return answer.rstrip() + "\\n\\n" + "\\n".join(lines)
+    return answer.rstrip() + "\n\n" + "\n".join(lines)
