@@ -80,8 +80,9 @@ class AgentPlannerTests(unittest.TestCase):
     @patch("ai_providers.search_web")
     @patch("ai_providers._generate_gemini")
     @patch("ai_providers._generate_kado")
+    @patch("ai_providers.time.sleep")
     def test_kado_can_make_planning_decision_if_gemini_is_unavailable(
-        self, mock_kado, mock_gemini, mock_search
+        self, mock_sleep, mock_kado, mock_gemini, mock_search
     ):
         mock_gemini.side_effect = ai_providers.AIProviderError("Gemini unavailable")
         mock_kado.side_effect = [
