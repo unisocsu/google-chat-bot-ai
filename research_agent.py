@@ -133,8 +133,9 @@ def run_research(user_question, history_text, planner_call, evaluator_call, sear
                 round_sources.append(source)
                 round_added += 1
                 print(
-                    "research_source round={} title={} published={} url={}".format(
+                    "research_source round={} provider={} title={} published={} url={}".format(
                         round_number,
+                        str(source.get("provider", "unknown"))[:40],
                         str(source.get("title", ""))[:180],
                         str(source.get("published_date") or "unknown")[:80],
                         url[:300],
@@ -180,8 +181,9 @@ def run_research(user_question, history_text, planner_call, evaluator_call, sear
         evidence = []
         for index, item in enumerate(sources, 1):
             evidence.append(
-                "[{}] {}\nURL: {}\nPublished: {}\nScore: {}\nExtracted page content or search snippet: {}".format(
+                "[{}] {}\nURL: {}\nProvider: {}\nPublished: {}\nScore: {}\nExtracted page content or search snippet: {}".format(
                     index, item.get("title", ""), item.get("url", ""),
+                    item.get("provider", "unknown"),
                     item.get("published_date") or "unknown",
                     item.get("score", "unknown"),
                     str(item.get("content", ""))[:1800],
