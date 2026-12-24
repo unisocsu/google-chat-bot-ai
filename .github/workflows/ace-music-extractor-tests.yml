@@ -29,7 +29,13 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Run extractor tests
+      - name: Run extractor unit tests
         env:
           PYTHONPATH: tools/ace-music-extractor
-        run: python -m unittest discover -s tools/ace-music-extractor/tests -v
+        run: python -m unittest discover -s tools/ace-music-extractor/tests -p "test_*.py" -v
+
+      - name: Live extraction against public ACE Music share page
+        env:
+          PYTHONPATH: tools/ace-music-extractor
+          ACE_MUSIC_SHARE_URL: "https://acemusic.ai/song/mwtrwc3zffra?sh=hR3Cy5CIL2E"
+        run: python tools/ace-music-extractor/tests/live_smoke.py
