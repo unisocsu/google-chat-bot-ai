@@ -33,7 +33,7 @@ class ResearchAgentTests(unittest.TestCase):
             search,
         )
 
-        self.assertEqual(len(search_calls), 4)
+        self.assertEqual(search.call_count, 4)
         self.assertEqual(evaluator.call_count, 2)
         self.assertEqual(result["rounds"], 2)
         self.assertTrue(result["enough"])
@@ -134,7 +134,7 @@ class ResearchAgentTests(unittest.TestCase):
                               planner, evaluator, search)
         self.assertEqual(result["rounds"], 2)
         self.assertEqual(len(result["results"]), 20)
-        self.assertEqual(search.call_count, 4)
+        self.assertEqual(len(search_calls), 4)
         self.assertTrue(result["enough"])
 
     def test_evaluator_cannot_mark_research_enough_without_explicit_coverage(self):
