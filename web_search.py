@@ -11,14 +11,17 @@ TIMEOUT_SECONDS = 12
 MAX_RESULTS = 5
 MAX_CONTENT_CHARS = 1400
 
-# Keep automatic search selective to avoid spending credits on greetings and
-# ordinary conversation. Explicit search requests and freshness-sensitive
-# questions in Hebrew or English trigger one search per incoming message.
+# Explicit requests and obvious freshness cues bypass the planner.
 _SEARCH_PATTERNS = [
     r"\b(search|look\s+up|find\s+online|on\s+the\s+web|latest|current|today|right\s+now|recent|news|price|release\s+date|who\s+is|what\s+happened|when\s+is|where\s+is|how\s+much)\b",
-    r"חפש|חיפוש|באינטרנט|עדכני|עדכון|היום|עכשיו|כרגע|חדשות|מחיר|כמה עולה|מי זה|מי היא|מה קרה|מתי|איפה|מה חדש|נכון להיום|לאחרונה",
+    r"חפש|חיפוש|באינטרנט|עדכני|עדכון|היום|עכשיו|כרגע|חדשות|מחיר|כמה עולה|מי זה|מי היא|מה קרה|מתי|איפה|מה חדש|נכון להיום|לאחרונה|האחרון|האחרונה|אחרון|אחרונה|החדש ביותר|החדשה ביותר|הכי חדש|הכי חדשה|יצא לאחרונה|אלבום חדש",
 ]
 _SEARCH_RE = re.compile("|".join("(?:{})".format(p) for p in _SEARCH_PATTERNS), re.IGNORECASE)
+_TRIVIAL_RE = re.compile(
+    r"^(היי|שלום|אהלן|תודה|תודה רבה|סבבה|אוקיי|אוקי|כן|לא|מעולה|בוקר טוב|ערב טוב|"
+    r"hi|hello|hey|thanks|thank you|ok|okay|yes|no|great)[.!?\s]*$",
+    re.IGNORECASE,
+)
 
 
 class WebSearchError(RuntimeError):
@@ -26,8 +29,18 @@ class WebSearchError(RuntimeError):
 
 
 def should_search(text):
-    """Return True for explicit web requests and clearly time-sensitive queries."""
+    """Return True for explicit web requests and obvious freshness-sensitive queries."""
     return bool(_SEARCH_RE.search(text or ""))
+
+
+def should_consider_agent_search(text):
+    """Whether a message is substantial enough for the model to decide about search.
+
+    This intentionally does not decide that a search is needed. It only filters
+    greetings and tiny conversational acknowledgements before the LLM planner.
+    """
+    value = (text or "").strip()
+    return len(value) >= 12 and not _TRIVIAL_RE.match(value)
 
 
 def search_web(query):
