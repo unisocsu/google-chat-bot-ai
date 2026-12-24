@@ -45,6 +45,10 @@ class FormatAudioReplyTests(unittest.TestCase):
         audio = "https://acemusic.ai/data/so_abc123.mp3"
         self.assertIn(audio, format_audio_reply(audio))
 
+    def test_formats_signed_r2_fallback_link(self):
+        audio = "https://bucket.r2.cloudflarestorage.com/audio/song.mp3?X-Amz-Signature=test"
+        self.assertIn(audio, format_audio_reply(audio))
+
     def test_rejects_non_ace_audio_host(self):
         with self.assertRaises(ExtractionError):
             format_audio_reply("https://example.com/data/song.mp3")
