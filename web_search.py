@@ -5,7 +5,6 @@ import re
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 
@@ -118,12 +117,12 @@ def search_brave(query):
         "operators": True,
         "operators_fallback": True,
     }
+    is_hebrew = bool(re.search(r"[\\u0590-\\u05FF]", query or ""))
     country = os.environ.get("BRAVE_SEARCH_COUNTRY", "").strip()
     search_lang = os.environ.get("BRAVE_SEARCH_LANG", "").strip()
-    if country:
-        payload["country"] = country[:2].upper()
-    if search_lang:
-        payload["search_lang"] = search_lang[:8]
+    if country or is_hebrew:
+        payload["country"] = (country or "IL")[:2].upper()
+    payload["search_lang"] = (search_lang or ("he" if is_hebrew else "en"))[:8]
 
     req = Request(
         "https://api.search.brave.com/res/v1/llm/context",
