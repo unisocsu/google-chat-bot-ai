@@ -1,8 +1,4 @@
-"""Google Chat integration for public ACE Music share links.
-
-Only public ACE Music share pages are accepted. The resolver never uses
-account cookies, private APIs, or logs the resulting audio URL.
-"""
+"""Google Chat integration for public ACE Music share links."""
 from __future__ import annotations
 
 import re
@@ -17,7 +13,7 @@ if str(_EXTRACTOR_DIR) not in sys.path:
 from ace_music_extractor import ExtractionError, extract_audio_url, validate_share_url  # noqa: E402
 
 _SHARE_LINK_RE = re.compile(
-    r"https?://(?:www\\.)?acemusic\\.ai/song/[A-Za-z0-9_-]+(?:\\?[^\\s<>\\\"']*)?",
+    r"https?://(?:www\.)?acemusic\.ai/song/[A-Za-z0-9_-]+(?:\?[^\s<>\"']*)?",
     re.IGNORECASE,
 )
 
