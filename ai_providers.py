@@ -174,11 +174,29 @@ def generate_reply_with_metadata(incoming_text, sender_id="", history=None):
             "the user's language. Never invent details."
         )
         try:
-            raw_plan = _generate_gemini(
-                planner_input, planner_prompt, planner_model, history=None
-            )
+            try:
+                raw_plan = _generate_gemini(
+                    planner_input, planner_prompt, planner_model, history=None
+                )
+                planner_provider = "gemini"
+            except Exception as gemini_exc:
+                # Keep autonomous routing available when Gemini is overloaded or
+                # unavailable; Kado is the same secondary provider used for replies.
+                kado_model = os.environ.get("KADO_MODEL", "").strip() or "kado"
+                raw_plan = _generate_kado(
+                    planner_input, planner_prompt, kado_model, sender_id, history=None
+                )
+                planner_provider = "kado"
+                print(
+                    "agent_planner_provider_fallback from=gemini to=kado error={}".format(
+                        str(gemini_exc)[:120]
+                    ),
+                    flush=True,
+                )
             parsed_plan = json.loads(raw_plan)
-            if isinstance(parsed_plan, dict) and parsed_plan.get("action") == "search":
+            if not isinstance(parsed_plan, dict) or parsed_plan.get("action") not in ("search", "answer"):
+                raise ValueError("planner returned an invalid action")
+            if parsed_plan.get("action") == "search":
                 planned_query = str(parsed_plan.get("query") or incoming_text).strip()
                 if planned_query:
                     search_plan = {
@@ -186,9 +204,11 @@ def generate_reply_with_metadata(incoming_text, sender_id="", history=None):
                         "query": planned_query[:1000],
                         "reason": str(parsed_plan.get("reason") or "model_decision")[:160],
                     }
+            else:
+                search_plan["reason"] = str(parsed_plan.get("reason") or "model_decision")[:160]
             print(
-                "agent_decision action={} reason={} planner_model={}".format(
-                    search_plan["action"], search_plan["reason"][:100], planner_model
+                "agent_decision action={} reason={} planner_provider={}".format(
+                    search_plan["action"], search_plan["reason"][:100], planner_provider
                 ),
                 flush=True,
             )
