@@ -100,6 +100,37 @@ class ResearchAgentTests(unittest.TestCase):
             {"exa", "firecrawl", "parallel", "tavily", "tinyfish"},
         )
 
+
+    def test_second_research_round_keeps_its_own_source_budget(self):
+        planner = Mock(return_value=(
+            '{"action":"search","queries":["initial one","initial two"],"rationale":"verify coverage"}'
+        ))
+        evaluator = Mock(side_effect=[
+            '{"enough":false,"coverage_complete":false,'
+            '"missing_aspects":["official documentation"],"assessment":"Need direct docs.",'
+            '"next_queries":["refined one","refined two"]}',
+            '{"enough":true,"coverage_complete":true,"missing_aspects":[],'
+            '"assessment":"All aspects covered.","next_queries":[]}',
+        ])
+
+        def search(query):
+            return {"results": [
+                {
+                    "title": "{} result {}".format(query, index),
+                    "url": "https://example.com/{}/{}".format(query.replace(" ", "-"), index),
+                    "content": "Evidence " + query,
+                    "provider": ["exa", "firecrawl", "parallel", "tavily", "tinyfish"][index % 5],
+                }
+                for index in range(5)
+            ]}
+
+        result = run_research("Compare two features and verify the details.", "",
+                              planner, evaluator, search)
+        self.assertEqual(result["rounds"], 2)
+        self.assertEqual(len(result["results"]), 20)
+        self.assertEqual(search.call_count, 4)
+        self.assertTrue(result["enough"])
+
     def test_evaluator_cannot_mark_research_enough_without_explicit_coverage(self):
         planner = Mock(return_value=(
             '{"action":"search","queries":["initial question"],"rationale":"verify"}'
