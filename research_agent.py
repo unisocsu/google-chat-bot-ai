@@ -7,9 +7,10 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 MAX_ROUNDS = 2
 MAX_QUERIES_PER_ROUND = 2
 MAX_TOTAL_QUERIES = 4
-MAX_SOURCES = 20
-MAX_EVIDENCE_CHARS = 24000
-MAX_SOURCE_EVIDENCE_CHARS = 650
+MAX_SOURCES = 40
+MAX_SOURCES_PER_ROUND = 20
+MAX_EVIDENCE_CHARS = 28000
+MAX_SOURCE_EVIDENCE_CHARS = 400
 
 
 def _parse_json_object(value):
@@ -165,7 +166,7 @@ def run_research(user_question, history_text, planner_call, evaluator_call, sear
 
         round_sources = _select_round_sources(
             results_by_query, round_queries, seen_urls,
-            MAX_SOURCES - len(sources),
+            min(MAX_SOURCES_PER_ROUND, MAX_SOURCES - len(sources)),
         )
         for source in round_sources:
             url = str(source.get("url") or "").strip()
@@ -196,10 +197,22 @@ def run_research(user_question, history_text, planner_call, evaluator_call, sear
             json.dumps(selected_by_query, ensure_ascii=False, sort_keys=True),
         ), flush=True)
 
-        urls_to_extract = [
-            item["url"] for item in round_sources
-            if item.get("url") and not item.get("extracted")
-        ][:5]
+        urls_to_extract = []
+        for query in round_queries:
+            for item in round_sources:
+                url = item.get("url")
+                if (item.get("query") == query and url and
+                        not item.get("extracted") and url not in urls_to_extract):
+                    urls_to_extract.append(url)
+                    break
+        if len(urls_to_extract) < 5:
+            for item in round_sources:
+                url = item.get("url")
+                if (url and not item.get("extracted") and
+                        url not in urls_to_extract):
+                    urls_to_extract.append(url)
+                if len(urls_to_extract) >= 5:
+                    break
         if extract_fn and urls_to_extract:
             try:
                 extracted = extract_fn(urls_to_extract, user_question)
