@@ -21,32 +21,39 @@ class AgentPlannerTests(unittest.TestCase):
         "GEMINI_API_KEY": "test-gemini-key",
         "AGENT_PLANNER_MODEL": "planner-test",
     }, clear=True)
+    @patch("ai_providers.extract_web", return_value={"https://example.com/discography": {"content": "Full page confirms the second album section was released on 2026-12-20.", "published_date": "2026-12-20"}})
     @patch("ai_providers.search_web")
     @patch("ai_providers._generate_gemini")
-    def test_model_planner_can_choose_search_without_search_keyword(
-        self, mock_gemini, mock_search
+    def test_research_planner_fans_out_and_evaluator_accepts_evidence(
+        self, mock_gemini, mock_search, mock_extract
     ):
         mock_gemini.side_effect = [
-            '{"action":"search","query":"בן צור האלבום האחרון דיסקוגרפיה","reason":"discography may change"}',
-            "האלבום האחרון שמצאתי הוא אלבום X.",
+            '{"action":"search","queries":["בן צור הזמר אלבום הוויה חלק שני יצא","בן צור דיסקוגרפיה אלבומים 2026"],"rationale":"verify latest release"}',
+            '{"enough":true,"assessment":"Two current independent sources corroborate the release status.","next_queries":[]}',
+            "מצאתי את המידע המאומת.",
         ]
         mock_search.return_value = {
-            "query": "בן צור האלבום האחרון דיסקוגרפיה",
             "results": [{
-                "title": "Discography",
+                "title": "Official discography",
                 "url": "https://example.com/discography",
-                "content": "Album X was released recently.",
-            }],
+                "content": "Album details.",
+                "published_date": "2026-12-20",
+                "score": 0.91,
+            }]
         }
 
         result = ai_providers.generate_reply_with_metadata(
-            "מה אתה יודע על הדיסקוגרפיה של בן צור?"
+            "מה האלבום האחרון של בן צור?"
         )
 
-        mock_search.assert_called_once_with("בן צור האלבום האחרון דיסקוגרפיה")
+        self.assertEqual(mock_search.call_count, 2)
+        mock_extract.assert_called_once()
+        self.assertIn("Full page confirms", mock_gemini.call_args_list[1].args[0])
         self.assertTrue(result["web_searched"])
         self.assertEqual(result["web_result_count"], 1)
         self.assertIn("https://example.com/discography", result["text"])
+        self.assertIn("Published: 2026-12-20", mock_gemini.call_args_list[1].args[0]
+                      if len(mock_gemini.call_args_list) > 1 else "")
 
     @patch.dict(os.environ, {
         "TAVILY_API_KEY": "test-key",
@@ -55,11 +62,9 @@ class AgentPlannerTests(unittest.TestCase):
     }, clear=True)
     @patch("ai_providers.search_web")
     @patch("ai_providers._generate_gemini")
-    def test_model_planner_can_answer_without_search(
-        self, mock_gemini, mock_search
-    ):
+    def test_planner_can_answer_without_search(self, mock_gemini, mock_search):
         mock_gemini.side_effect = [
-            '{"action":"answer","query":"","reason":"stable general knowledge"}',
+            '{"action":"answer","queries":[],"rationale":"stable general knowledge"}',
             "DNS translates domain names into IP addresses.",
         ]
 
@@ -77,33 +82,36 @@ class AgentPlannerTests(unittest.TestCase):
         "KADO_API_KEY": "test-kado-key",
         "KADO_MODEL": "kado-test",
     }, clear=True)
+    @patch("ai_providers.extract_web", return_value={})
     @patch("ai_providers.search_web")
     @patch("ai_providers._generate_gemini")
     @patch("ai_providers._generate_kado")
     @patch("ai_providers.time.sleep")
-    def test_kado_can_make_planning_decision_if_gemini_is_unavailable(
-        self, mock_sleep, mock_kado, mock_gemini, mock_search
+    def test_kado_can_plan_and_evaluate_if_gemini_is_unavailable(
+        self, mock_sleep, mock_kado, mock_gemini, mock_search, mock_extract
     ):
         mock_gemini.side_effect = ai_providers.AIProviderError("Gemini unavailable")
         mock_kado.side_effect = [
-            '{"action":"search","query":"latest stable Python version","reason":"version changes"}',
+            '{"action":"search","queries":["latest stable Python version","Python release notes latest"],"rationale":"version changes"}',
+            '{"enough":true,"assessment":"Official release notes verify the current version.","next_queries":[]}',
             "The latest stable version is listed here.",
         ]
         mock_search.return_value = {
-            "query": "latest stable Python version",
             "results": [{
-                "title": "Python",
+                "title": "Python release notes",
                 "url": "https://example.com/python",
                 "content": "Version details.",
-            }],
+                "published_date": "2026-12-01",
+            }]
         }
 
         result = ai_providers.generate_reply_with_metadata(
             "Which Python release is recommended for a new project?"
         )
 
-        mock_search.assert_called_once_with("latest stable Python version")
+        self.assertEqual(mock_search.call_count, 2)
         self.assertTrue(result["web_searched"])
+        self.assertIn("https://example.com/python", result["text"])
 
 
 if __name__ == "__main__":

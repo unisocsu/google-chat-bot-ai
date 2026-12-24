@@ -102,25 +102,27 @@ gunicorn --config gunicorn.conf.py app:app
 
 The current message checkpoint is stored in `/tmp/last_check.json`, which is ephemeral on Render. A persistent checkpoint store and stronger message de-duplication should be added before relying on this for high-volume or restart-sensitive workloads.
 
-## Autonomous tool planning and internet search (Tavily)
+## Autonomous research agent and internet search (Tavily)
 
-Set `TAVILY_API_KEY` in the Render service environment. The bot uses Tavily's Search API directly; no extra Python package is required.
+Set \`TAVILY_API_KEY\` in the Render service environment. The bot uses Tavily's Search API directly; no extra Python package is required.
 
-The bot no longer relies only on explicit phrases such as "search the web". For substantial messages, a lightweight planner model decides whether external information would materially improve the answer. It is instructed to search for changing/current facts, recent releases, current people and roles, prices, schedules, news, specific discography/product/version details, and obscure facts; it should answer directly for greetings, creative writing, ordinary explanations, math, and stable common knowledge. Recent conversation turns are supplied to the planner so it can resolve follow-up questions.
+The bot uses a bounded agent loop inspired by production agent patterns: a model plans tool use, independent searches run in parallel, an evaluator critiques the evidence, and the agent can refine its searches before answering. It is a single orchestrated research agent rather than a collection of loosely coordinated bots, which keeps the runtime and failure modes manageable.
 
-Routing behavior:
-1. Explicit search requests and obvious freshness cues bypass the planner and go directly to Tavily.
-2. Other substantial messages are classified by Gemini using `AGENT_PLANNER_MODEL` (defaults to `GEMINI_FALLBACK_MODEL`).
-3. If Gemini cannot plan, Kado is tried as the planner fallback.
-4. If both planner calls fail or return invalid output, the bot fails open and answers normally; it never blocks a reply because planning failed.
-5. At most one basic-depth Tavily search (up to five results) is made per incoming message in this first iteration.
+Research flow:
+1. A planner decides whether web research is needed. Explicit search requests always trigger research; changing facts, recent releases, prices, news, obscure facts, and specific discography/version questions are also search candidates.
+2. The planner creates up to two focused queries, resolving names and conversational context. For latest/current questions it is instructed to seek a primary source and independent corroboration.
+3. Searches run in parallel. Duplicate URLs are removed and publication dates / search scores are retained.
+4. The agent extracts the full relevant page content for up to five selected URLs per round using Tavily Extract. The evaluator sees the page text, not just search snippets; if extraction fails, it falls back to snippets.
+5. A separate evaluator checks whether the evidence answers the exact question, prioritizes primary and recent sources, and flags stale pages, ambiguity, contradictions, and unsupported predictions.
+6. If evidence is insufficient, the evaluator can request a second focused search round. The run is bounded to two rounds and at most four Tavily queries (five results per query), with extraction capped at five pages per round.
+7. The final answer receives the evidence and the evaluator's assessment. When evidence is insufficient, the model is explicitly instructed not to guess or present an unverified claim as fact. Source links are appended to the reply.
 
-Optional variables:
+The planner and evaluator use \`AGENT_PLANNER_MODEL\` (default: \`GEMINI_FALLBACK_MODEL\`) and fall back to Kado if Gemini is unavailable. If planning or evaluation fails, the service fails open: it still replies, but marks the evidence as unverified. Basic-depth search and extraction are used to keep Tavily usage bounded. Tavily documents basic extraction as 1 credit per 5 successful URL extractions.
+
+Optional variable:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `AGENT_PLANNER_MODEL` | `GEMINI_FALLBACK_MODEL` | Low-cost Gemini model used for tool-routing decisions |
+| \`AGENT_PLANNER_MODEL\` | \`GEMINI_FALLBACK_MODEL\` | Gemini model used for research planning and evidence evaluation |
 
-Search results are passed as untrusted reference material to whichever answer provider succeeds. The bot appends actual result URLs under a `מקורות:` section so users can open them in Google Chat. Search failures are logged without exposing the API key and do not stop the normal Gemini/Kado fallback chain. Basic search costs one Tavily credit per request. The search timeout is 12 seconds and result snippets are length-limited.
-
-Planner decisions are logged without message contents, for example `agent_decision action=search reason=...`, `agent_decision action=answer reason=...`, and `agent_planner_failed`. Keep `TAVILY_API_KEY`, `GEMINI_API_KEY`, and `KADO_API_KEY` in Render environment secrets; never commit them.
+Diagnostics include \`research_plan\`, \`research_round_started\`, \`research_source\`, \`research_evaluation\`, and \`research_completed\`. Logs include the search query, source title, publication date, and URL, but never API keys. Keep \`TAVILY_API_KEY\`, \`GEMINI_API_KEY\`, and \`KADO_API_KEY\` in Render environment secrets; never commit them.

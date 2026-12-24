@@ -46,6 +46,35 @@ class WebSearchTests(unittest.TestCase):
         self.assertEqual(payload["max_results"], 5)
         self.assertEqual(len(result["results"]), 1)
 
+    @patch("web_search.urlopen")
+    def test_extract_reads_selected_page_content(self, mock_urlopen):
+        os.environ["TAVILY_API_KEY"] = "test-tavily-key"
+        mock_urlopen.return_value = FakeResponse({
+            "results": [{
+                "url": "https://example.com/article",
+                "raw_content": "Full article text",
+                "published_date": "2026-12-20",
+            }],
+            "failed_results": [],
+        })
+
+        result = web_search.extract_web(
+            ["https://example.com/article"], "latest album release"
+        )
+
+        request = mock_urlopen.call_args.args[0]
+        payload = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(request.full_url, "https://api.tavily.com/extract")
+        self.assertEqual(request.get_header("Authorization"), "Bearer test-tavily-key")
+        self.assertEqual(payload["urls"], ["https://example.com/article"])
+        self.assertEqual(payload["extract_depth"], "basic")
+        self.assertEqual(
+            result["https://example.com/article"]["content"], "Full article text"
+        )
+        self.assertEqual(
+            result["https://example.com/article"]["published_date"], "2026-12-20"
+        )
+
     def test_sources_are_passed_as_context_and_returned_as_links(self):
         sources = [{
             "title": "Example",
