@@ -131,3 +131,25 @@ gunicorn --config gunicorn.conf.py app:app
 ```
 
 The current message checkpoint is stored in `/tmp/last_check.json`, which is ephemeral on Render. A persistent checkpoint store and stronger message de-duplication should be added before relying on this for high-volume or restart-sensitive workloads.
+
+
+## ACE Music share-link delivery
+
+The Google Chat bot recognizes public ACE Music share links in incoming messages.
+When a message contains an `https://acemusic.ai/song/...` link, the bot resolves
+the public share page to its MP3 URL and replies with a direct audio link instead
+of sending the request through the AI provider chain.
+
+This integration uses the public share page only. It does not use ACE Music
+account cookies or private APIs, and it does not bypass access or subscription
+checks. The extracted audio URL is not written to application logs or saved in
+conversation history. A share URL can be sent as a normal Google Chat message,
+for example:
+
+```text
+תביא לי את השיר https://acemusic.ai/song/SONG_ID?sh=SHARE_TOKEN
+```
+
+The standalone extractor and its headless Chromium live diagnostic are under
+`tools/ace-music-extractor/`. The bot-side routing and offline tests are in
+`ace_music_integration.py` and `tests/test_ace_music_integration.py`.
