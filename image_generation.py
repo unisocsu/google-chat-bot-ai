@@ -1,13 +1,11 @@
-"""Cloudflare Workers AI image generation and PostgreSQL-backed quotas."""
+"""Cloudflare Workers AI image generation."""
 import base64
-import hashlib
 import json
 import os
 import re
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-import psycopg
 
 
 IMAGE_MODEL = "@cf/black-forest-labs/flux-1-schnell"
@@ -48,113 +46,6 @@ def image_generation_configured():
         os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
         and os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
     )
-
-
-def _connect():
-    database_url = os.environ.get("DATABASE_URL", "").strip()
-    if not database_url:
-        return None
-    return psycopg.connect(database_url, connect_timeout=8)
-
-
-def reserve_image_quota(space_name, sender_id):
-    """Atomically reserve one image: 3 per sender and 25 per space per UTC day."""
-    conn = _connect()
-    if conn is None:
-        return False, "database_unavailable", None
-
-    user_limit = max(1, int(os.environ.get("IMAGE_DAILY_USER_LIMIT", "3")))
-    space_limit = max(1, int(os.environ.get("IMAGE_DAILY_SPACE_LIMIT", "25")))
-    sender_hash = hashlib.sha256((sender_id or "unknown").encode("utf-8")).hexdigest()
-
-    try:
-        with conn:
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS chat_image_user_usage (
-                    usage_date DATE NOT NULL DEFAULT CURRENT_DATE,
-                    space_name TEXT NOT NULL,
-                    sender_hash TEXT NOT NULL,
-                    image_count INTEGER NOT NULL DEFAULT 0,
-                    PRIMARY KEY (usage_date, space_name, sender_hash)
-                )
-            """)
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS chat_image_space_usage (
-                    usage_date DATE NOT NULL DEFAULT CURRENT_DATE,
-                    space_name TEXT NOT NULL,
-                    image_count INTEGER NOT NULL DEFAULT 0,
-                    PRIMARY KEY (usage_date, space_name)
-                )
-            """)
-            user_row = conn.execute(
-                """
-                INSERT INTO chat_image_user_usage
-                    (usage_date, space_name, sender_hash, image_count)
-                VALUES (CURRENT_DATE, %s, %s, 1)
-                ON CONFLICT (usage_date, space_name, sender_hash)
-                DO UPDATE SET image_count = chat_image_user_usage.image_count + 1
-                WHERE chat_image_user_usage.image_count < %s
-                RETURNING usage_date
-                """,
-                (space_name, sender_hash, user_limit),
-            ).fetchone()
-            if not user_row:
-                raise _QuotaReached("user_limit")
-
-            space_row = conn.execute(
-                """
-                INSERT INTO chat_image_space_usage
-                    (usage_date, space_name, image_count)
-                VALUES (CURRENT_DATE, %s, 1)
-                ON CONFLICT (usage_date, space_name)
-                DO UPDATE SET image_count = chat_image_space_usage.image_count + 1
-                WHERE chat_image_space_usage.image_count < %s
-                RETURNING usage_date
-                """,
-                (space_name, space_limit),
-            ).fetchone()
-            if not space_row:
-                raise _QuotaReached("space_limit")
-            usage_date = space_row[0]
-        return True, None, usage_date
-    except _QuotaReached as exc:
-        return False, str(exc), None
-    finally:
-        conn.close()
-
-
-class _QuotaReached(Exception):
-    pass
-
-
-def release_image_quota(space_name, sender_id, usage_date):
-    """Return a reserved slot after a generation or upload failure."""
-    if usage_date is None:
-        return
-    conn = _connect()
-    if conn is None:
-        return
-    sender_hash = hashlib.sha256((sender_id or "unknown").encode("utf-8")).hexdigest()
-    try:
-        with conn:
-            conn.execute(
-                """
-                UPDATE chat_image_user_usage
-                SET image_count = GREATEST(image_count - 1, 0)
-                WHERE usage_date = %s AND space_name = %s AND sender_hash = %s
-                """,
-                (usage_date, space_name, sender_hash),
-            )
-            conn.execute(
-                """
-                UPDATE chat_image_space_usage
-                SET image_count = GREATEST(image_count - 1, 0)
-                WHERE usage_date = %s AND space_name = %s
-                """,
-                (usage_date, space_name),
-            )
-    finally:
-        conn.close()
 
 
 def generate_image(prompt):
