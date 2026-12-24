@@ -16,6 +16,7 @@ from image_generation import (
     generate_image,
     edit_image,
     extract_image_edit_prompt,
+    ImageGenerationError,
     image_generation_configured,
     image_editing_configured,
     IMAGE_MODEL,
@@ -239,7 +240,7 @@ def handle_uploaded_image_edit(service, incoming_text, sender_id, attachments, p
             )
             return created, {"provider": "none", "model": "image-edit-attachment-unavailable"}
 
-        # Kado translates and clarifies the requested change; Kontext receives
+        # Kado translates and clarifies the requested change; Photoroom receives
         # the original image bytes and performs an actual image-to-image edit.
         try:
             edit_prompt = generate_flux_prompt(
@@ -278,6 +279,22 @@ def handle_uploaded_image_edit(service, incoming_text, sender_id, attachments, p
             )
         except Exception:
             app.logger.exception("Could not save uploaded-image edit exchange")
+        return created, {"provider": "photoroom", "model": "edit-with-ai-sandbox"}
+    except ImageGenerationError as exc:
+        app.logger.warning(
+            "Photoroom image editing failed (error_type=%s)", type(exc).__name__
+        )
+        if "quota limit reached" in str(exc).lower():
+            status = (
+                "מכסת העריכות החינמית של Photoroom נוצלה כרגע "
+                "(עד 100 ביום ועד 1,000 בחודש). אפשר לנסות שוב לאחר חידוש המכסה."
+            )
+        else:
+            status = (
+                "מצטער, שירות עריכת התמונות לא הצליח להשלים את הבקשה כרגע. "
+                "אפשר לנסות שוב עם תמונה אחרת או בקשת שינוי קצרה יותר."
+            )
+        created = _send_image_status(service, status, sender_id, incoming_text)
         return created, {"provider": "photoroom", "model": "edit-with-ai-sandbox"}
     except Exception as exc:
         app.logger.exception(
