@@ -7,6 +7,14 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
+from web_search import (
+    WebSearchError,
+    append_source_links,
+    format_search_context,
+    search_web,
+    should_search,
+)
+
 
 DEFAULT_SYSTEM_PROMPT = (
     "אתה עוזר מועיל, מדויק וידידותי. ענה בשפה שבה המשתמש פנה אליך, "
@@ -116,18 +124,47 @@ def _generate_kado(text, system_prompt, model, sender_id, history=None):
 
 
 def generate_reply_with_metadata(incoming_text, sender_id="", history=None):
-    """Try Gemini, retry Gemini after five seconds, then Kado, then Gemini Flash-Lite."""
+    """Search when useful, then use the configured Gemini/Kado fallback chain."""
     system_prompt = os.environ.get("AI_SYSTEM_PROMPT", DEFAULT_SYSTEM_PROMPT)
     primary_model = os.environ.get("AI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
     fallback_model = (os.environ.get("GEMINI_FALLBACK_MODEL", "").strip()
                       or DEFAULT_GEMINI_FALLBACK_MODEL)
     failures = []
+    sources = []
+    web_searched = False
+
+    # Search once before provider fallback so every model receives identical context.
+    if os.environ.get("TAVILY_API_KEY", "").strip() and should_search(incoming_text):
+        started = time.monotonic()
+        try:
+            search_result = search_web(incoming_text)
+            search_context, sources = format_search_context(search_result)
+            web_searched = bool(sources)
+            if search_context:
+                system_prompt += "\n\n" + search_context
+            print(
+                "web_search_completed query_chars={} results={} duration={:.2f}s".format(
+                    min(len(incoming_text), 1000), len(sources),
+                    time.monotonic() - started,
+                ),
+                flush=True,
+            )
+        except WebSearchError as exc:
+            # Web search is optional: never prevent the AI fallback chain from replying.
+            print("web_search_failed error={}".format(str(exc)[:200]), flush=True)
+    elif should_search(incoming_text):
+        print("web_search_skipped reason=missing_TAVILY_API_KEY", flush=True)
 
     def attempt(provider, model, callback):
         try:
             answer = callback()
-            return {"text": answer, "provider": provider, "model": model,
-                    "fallback_errors": failures}
+            answer = append_source_links(answer, sources)
+            return {
+                "text": answer, "provider": provider, "model": model,
+                "fallback_errors": failures,
+                "web_searched": web_searched,
+                "web_result_count": len(sources),
+            }
         except Exception as exc:
             failures.append({"provider": provider, "model": model, "error": str(exc)})
             return None
@@ -138,8 +175,9 @@ def generate_reply_with_metadata(incoming_text, sender_id="", history=None):
         return result
 
     time.sleep(5)
+    # Preserve the exact same conversation history on the Gemini retry.
     result = attempt("gemini", primary_model,
-                     lambda: _generate_gemini(incoming_text, system_prompt, primary_model))
+                     lambda: _generate_gemini(incoming_text, system_prompt, primary_model, history))
     if result:
         return result
 
