@@ -112,11 +112,12 @@ Research flow:
 1. A planner decides whether web research is needed. Explicit search requests always trigger research; changing facts, recent releases, prices, news, obscure facts, and specific discography/version questions are also search candidates.
 2. The planner creates up to two focused queries, resolving names and conversational context. For latest/current questions it is instructed to seek a primary source and independent corroboration.
 3. Searches run in parallel. Duplicate URLs are removed and publication dates / search scores are retained.
-4. A separate evaluator checks whether the evidence answers the exact question, prioritizes primary and recent sources, and flags stale pages, ambiguity, contradictions, and unsupported predictions.
-5. If evidence is insufficient, the evaluator can request a second focused search round. The run is bounded to two rounds and at most four Tavily queries (five results per query).
-6. The final answer receives the evidence and the evaluator's assessment. When evidence is insufficient, the model is explicitly instructed not to guess or present an unverified claim as fact. Source links are appended to the reply.
+4. The agent extracts the full relevant page content for up to five selected URLs per round using Tavily Extract. The evaluator sees the page text, not just search snippets; if extraction fails, it falls back to snippets.
+5. A separate evaluator checks whether the evidence answers the exact question, prioritizes primary and recent sources, and flags stale pages, ambiguity, contradictions, and unsupported predictions.
+6. If evidence is insufficient, the evaluator can request a second focused search round. The run is bounded to two rounds and at most four Tavily queries (five results per query), with extraction capped at five pages per round.
+7. The final answer receives the evidence and the evaluator's assessment. When evidence is insufficient, the model is explicitly instructed not to guess or present an unverified claim as fact. Source links are appended to the reply.
 
-The planner and evaluator use \`AGENT_PLANNER_MODEL\` (default: \`GEMINI_FALLBACK_MODEL\`) and fall back to Kado if Gemini is unavailable. If planning or evaluation fails, the service fails open: it still replies, but marks the evidence as unverified. Basic-depth search is used to keep Tavily usage bounded.
+The planner and evaluator use \`AGENT_PLANNER_MODEL\` (default: \`GEMINI_FALLBACK_MODEL\`) and fall back to Kado if Gemini is unavailable. If planning or evaluation fails, the service fails open: it still replies, but marks the evidence as unverified. Basic-depth search and extraction are used to keep Tavily usage bounded. Tavily documents basic extraction as 1 credit per 5 successful URL extractions.
 
 Optional variable:
 
