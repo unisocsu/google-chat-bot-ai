@@ -165,8 +165,9 @@ class WebSearchTests(unittest.TestCase):
         )
 
     @patch("web_search.search_brave", side_effect=web_search.WebSearchError("Brave unavailable"))
+    @patch("web_search.search_firecrawl", return_value={"results": []})
     @patch("web_search.search_web")
-    def test_search_all_keeps_working_when_one_provider_fails(self, tavily, brave):
+    def test_search_all_keeps_working_when_one_provider_fails(self, tavily, firecrawl, brave):
         os.environ["TAVILY_API_KEY"] = "test-tavily-key"
         os.environ["BRAVE_SEARCH_API_KEY"] = "test-brave-key"
         tavily.return_value = {"results": [{"url": "https://tavily.example", "provider": "tavily"}]}
