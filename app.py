@@ -9,6 +9,7 @@ from google.auth.transport.requests import Request as GoogleAuthRequest
 from googleapiclient.discovery import build
 
 from ai_providers import AIProviderError, generate_reply_with_metadata as generate_ai_reply
+from conversation_store import get_history, save_exchange
 
 app = Flask(__name__)
 
@@ -161,7 +162,10 @@ def run_check_cycle():
                 continue
 
             app.logger.info("New incoming Chat message found: %s; generating AI reply", message_name)
-            ai_result = generate_ai_reply(text, sender_id=sender_id)
+            # Load this sender's recent conversation so every provider sees the same context.
+            history = get_history(SPACE_NAME, sender_id)
+            app.logger.info("Conversation history loaded: messages=%s", len(history))
+            ai_result = generate_ai_reply(text, sender_id=sender_id, history=history)
             reply_text = ai_result["text"]
             app.logger.info(
                 "AI reply generated with provider=%s model=%s",
@@ -177,6 +181,9 @@ def run_check_cycle():
             _processed_message_names.add(message_name)
             replied_to.append(msg.get("name"))
             ai_used.append({"provider": ai_result["provider"], "model": ai_result["model"]})
+            # Persist only completed exchanges; the next message will include both turns.
+            save_exchange(SPACE_NAME, sender_id, text, reply_text)
+            app.logger.info("Conversation exchange saved for message %s", message_name)
             app.logger.info("Reply successfully sent to Google Chat for message %s", message_name)
 
         save_last_check(now)
