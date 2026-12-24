@@ -4,6 +4,7 @@ import time
 import threading
 import datetime
 import io
+import re
 from flask import Flask, request, jsonify
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request as GoogleAuthRequest
@@ -174,7 +175,7 @@ def _image_followup_prompt(history, current_text):
     return (
         "Create a revised image based on the user's previous request. "
         "Preserve the original subject and its defining characteristics. "
-        "Apply this requested change: " + followup + "\\n"
+        "Apply this requested change: " + followup + "\n"
         "Original image request: " + previous_prompt
     )[:1800]
 
