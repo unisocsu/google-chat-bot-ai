@@ -130,6 +130,15 @@ def run_research(user_question, history_text, planner_call, evaluator_call, sear
                 source["query"] = query
                 sources.append(source)
                 round_added += 1
+                print(
+                    "research_source round={} title={} published={} url={}".format(
+                        round_number,
+                        str(source.get("title", ""))[:180],
+                        str(source.get("published_date") or "unknown")[:80],
+                        url[:300],
+                    ),
+                    flush=True,
+                )
                 if len(sources) >= MAX_SOURCES:
                     break
             if len(sources) >= MAX_SOURCES:
