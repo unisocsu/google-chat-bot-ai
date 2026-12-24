@@ -181,6 +181,7 @@ def generate_reply_with_metadata(incoming_text, sender_id="", history=None):
                 research_model,
                 research_model,
                 search_web,
+                force_search=should_search(incoming_text),
             )
             sources = research["results"]
             web_searched = bool(sources)
