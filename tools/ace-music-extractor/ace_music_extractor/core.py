@@ -38,7 +38,7 @@ def _is_allowed_audio_url(url: str) -> bool:
     host = (parsed.hostname or "").lower()
     return (
         parsed.scheme == "https"
-        and (host.endswith(AUDIO_HOST_SUFFIX) or host == "r2.cloudflarestorage.com")
+        and (host.endswith(AUDIO_HOST_SUFFIX) or host == "r2.cloudflarestorage.com" or (host in PAGE_HOSTS and parsed.path.lower().startswith("/data/")) )
         and parsed.path.lower().endswith(".mp3")
     )
 
@@ -73,6 +73,18 @@ def extract_from_html(page_html: str, page_url: str = "https://acemusic.ai/") ->
         absolute = urljoin(page_url, candidate)
         if _is_allowed_audio_url(absolute):
             return absolute
+
+    # Public share pages expose the song identifier in their cover image path.
+    # The same identifier maps to the public MP3 path used by the page player.
+    cover_ids = re.findall(
+        r"""(?:https://(?:www\\.)?acemusic\\.ai)?/data/(so_[A-Za-z0-9_-]+)-cover\\.jpg(?:\\?[^\\s'"<>]*)?""",
+        text,
+        flags=re.IGNORECASE,
+    )
+    for cover_id in cover_ids:
+        candidate = f"https://acemusic.ai/data/{cover_id}.mp3"
+        if _is_allowed_audio_url(candidate):
+            return candidate
 
     raise ExtractionError(
         "No public MP3 URL was found in the share page. "
