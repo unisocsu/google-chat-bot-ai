@@ -13,6 +13,7 @@ from web_search import (
     append_source_links,
     format_search_context,
     search_web,
+    extract_web,
     should_consider_agent_search,
     should_search,
 )
@@ -182,6 +183,7 @@ def generate_reply_with_metadata(incoming_text, sender_id="", history=None):
                 research_model,
                 search_web,
                 force_search=should_search(incoming_text),
+                extract_fn=extract_web,
             )
             sources = research["results"]
             web_searched = bool(sources)
