@@ -55,6 +55,10 @@ class ImageGenerationTests(unittest.TestCase):
             image_generation.extract_image_edit_prompt("edit this image to add a red scarf"),
             "add a red scarf",
         )
+        self.assertEqual(
+            image_generation.extract_image_edit_prompt("תוסיף לתמונה כובע כחול"),
+            "כובע כחול",
+        )
         self.assertIsNone(
             image_generation.extract_image_edit_prompt("מה מזג האוויר היום?")
         )
