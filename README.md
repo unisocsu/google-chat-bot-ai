@@ -101,3 +101,9 @@ gunicorn --config gunicorn.conf.py app:app
 ```
 
 The current message checkpoint is stored in `/tmp/last_check.json`, which is ephemeral on Render. A persistent checkpoint store and stronger message de-duplication should be added before relying on this for high-volume or restart-sensitive workloads.
+
+## Internet search (Tavily)
+
+Set `TAVILY_API_KEY` in the Render service environment. The bot uses Tavily's Search API directly; no extra Python package is required. It makes at most one basic-depth search (up to five results) for an incoming message when the user explicitly asks to search/look something up or asks a clearly freshness-sensitive question (for example, latest news, today's information, current prices, or Hebrew equivalents). Ordinary greetings and conversation do not trigger a search.
+
+Search results are passed as untrusted reference material to whichever AI provider succeeds. The bot appends the actual result URLs under a `מקורות:` section so users can open them in Google Chat. Search failures are logged without exposing the API key and do not stop the normal Gemini/Kado fallback chain. Basic search costs one Tavily credit per request. The search timeout is 12 seconds and result snippets are length-limited.
