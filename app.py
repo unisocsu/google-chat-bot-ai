@@ -17,6 +17,7 @@ from image_generation import (
     edit_image,
     extract_image_edit_prompt,
     image_generation_configured,
+    image_editing_configured,
     IMAGE_MODEL,
 )
 from ai_providers import (
@@ -218,11 +219,11 @@ def handle_uploaded_image_edit(service, incoming_text, sender_id, attachments, p
         created = _send_image_status(service, status, sender_id, incoming_text)
         return created, {"provider": "none", "model": "image-edit-instructions"}
 
-    if not image_generation_configured():
+    if not image_editing_configured():
         created = _send_image_status(
             service,
             "עריכת התמונות עדיין לא הופעלה. צריך להגדיר ב-Render את "
-            "CLOUDFLARE_ACCOUNT_ID ואת CLOUDFLARE_API_TOKEN.",
+            "PHOTOROOM_API_KEY.",
             sender_id, incoming_text,
         )
         return created, {"provider": "none", "model": "image-edit-not-configured"}
@@ -277,17 +278,17 @@ def handle_uploaded_image_edit(service, incoming_text, sender_id, attachments, p
             )
         except Exception:
             app.logger.exception("Could not save uploaded-image edit exchange")
-        return created, {"provider": "cloudflare", "model": "flux-1-kontext-pro"}
+        return created, {"provider": "photoroom", "model": "edit-with-ai-sandbox"}
     except Exception as exc:
         app.logger.exception(
-            "Uploaded image editing failed (error_type=%s)", type(exc).__name__
+            "Uploaded image editing failed (provider=photoroom, error_type=%s)", type(exc).__name__
         )
         created = _send_image_status(
             service,
             "מצטער, לא הצלחתי לערוך את התמונה כרגע. אפשר לנסות שוב עם תמונה אחרת או בקשת שינוי קצרה יותר.",
             sender_id, incoming_text,
         )
-        return created, {"provider": "cloudflare", "model": "flux-1-kontext-pro"}
+        return created, {"provider": "photoroom", "model": "edit-with-ai-sandbox"}
 
 
 def handle_image_request(service, incoming_text, sender_id, prompt):
