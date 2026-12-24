@@ -102,27 +102,34 @@ gunicorn --config gunicorn.conf.py app:app
 
 The current message checkpoint is stored in `/tmp/last_check.json`, which is ephemeral on Render. A persistent checkpoint store and stronger message de-duplication should be added before relying on this for high-volume or restart-sensitive workloads.
 
-## Autonomous research agent and internet search (Tavily)
+## Autonomous research agent and multi-engine web search
 
-Set \`TAVILY_API_KEY\` in the Render service environment. The bot uses Tavily's Search API directly; no extra Python package is required.
+The bot supports two independent web-search indexes: Tavily and Brave Search API. Configure `TAVILY_API_KEY` and/or `BRAVE_SEARCH_API_KEY` in Render. If both are configured, each research query is sent to both providers concurrently and their results are merged before deduplication and evidence evaluation. If one provider fails, the other can still supply results; if neither is configured, internet research is unavailable.
 
-The bot uses a bounded agent loop inspired by production agent patterns: a model plans tool use, independent searches run in parallel, an evaluator critiques the evidence, and the agent can refine its searches before answering. It is a single orchestrated research agent rather than a collection of loosely coordinated bots, which keeps the runtime and failure modes manageable.
+Brave uses its **LLM Context** endpoint (`/res/v1/llm/context`), which returns pre-extracted, query-relevant page chunks and source metadata for AI agents. Tavily provides ranked search results and page extraction. This combines two independent indexes rather than relying on one search provider.
+
+The bot uses a bounded agent loop: a model plans tool use, independent queries run in parallel, an evaluator critiques the evidence, and the agent can refine its searches before answering.
 
 Research flow:
 1. A planner decides whether web research is needed. Explicit search requests always trigger research; changing facts, recent releases, prices, news, obscure facts, and specific discography/version questions are also search candidates.
 2. The planner creates up to two focused queries, resolving names and conversational context. For latest/current questions it is instructed to seek a primary source and independent corroboration.
-3. Searches run in parallel. Duplicate URLs are removed and publication dates / search scores are retained.
-4. The agent extracts the full relevant page content for up to five selected URLs per round using Tavily Extract. The evaluator sees the page text, not just search snippets; if extraction fails, it falls back to snippets.
+3. Each query is sent concurrently to every configured search provider. Tavily and Brave results are merged, deduplicated by URL, and retain provider provenance and publication dates.
+4. Tavily extracts full page content for selected URLs. Brave LLM Context already returns pre-extracted relevant page chunks. If Tavily extraction is unavailable or fails, the available snippets/context remain usable.
 5. A separate evaluator checks whether the evidence answers the exact question, prioritizes primary and recent sources, and flags stale pages, ambiguity, contradictions, and unsupported predictions.
-6. If evidence is insufficient, the evaluator can request a second focused search round. The run is bounded to two rounds and at most four Tavily queries (five results per query), with extraction capped at five pages per round.
-7. The final answer receives the evidence and the evaluator's assessment. When evidence is insufficient, the model is explicitly instructed not to guess or present an unverified claim as fact. Source links are appended to the reply.
+6. If evidence is insufficient, the evaluator can request a second focused search round. The run is bounded to two rounds and at most four distinct queries, with result and extraction limits per provider.
+7. The final answer receives the evidence and the evaluator's assessment. When evidence is insufficient, the model is explicitly instructed not to guess or present an unverified claim as fact. Source links are deduplicated before being appended to the reply.
 
-The planner and evaluator use \`AGENT_PLANNER_MODEL\` (default: \`GEMINI_FALLBACK_MODEL\`) and fall back to Kado if Gemini is unavailable. If planning or evaluation fails, the service fails open: it still replies, but marks the evidence as unverified. Basic-depth search and extraction are used to keep Tavily usage bounded. Tavily documents basic extraction as 1 credit per 5 successful URL extractions.
-
-Optional variable:
+Optional environment variables:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| \`AGENT_PLANNER_MODEL\` | \`GEMINI_FALLBACK_MODEL\` | Gemini model used for research planning and evidence evaluation |
+| `TAVILY_API_KEY` | unset | Enables Tavily search and page extraction |
+| `TAVILY_SEARCH_DEPTH` | `advanced` | Tavily depth; `advanced` trades more credits/latency for better recall |
+| `BRAVE_SEARCH_API_KEY` | unset | Enables Brave LLM Context search |
+| `BRAVE_SEARCH_COUNTRY` | unset | Optional two-letter Brave country preference, e.g. `IL` |
+| `BRAVE_SEARCH_LANG` | unset | Optional Brave search-language preference, e.g. `he` |
+| `AGENT_PLANNER_MODEL` | `GEMINI_FALLBACK_MODEL` | Gemini model used for research planning and evidence evaluation |
 
-Diagnostics include \`research_plan\`, \`research_round_started\`, \`research_source\`, \`research_evaluation\`, and \`research_completed\`. Logs include the search query, source title, publication date, and URL, but never API keys. Keep \`TAVILY_API_KEY\`, \`GEMINI_API_KEY\`, and \`KADO_API_KEY\` in Render environment secrets; never commit them.
+The planner and evaluator fall back to Kado if Gemini is unavailable. If planning or evaluation fails, the service fails open: it still replies, but marks the evidence as unverified.
+
+Diagnostics include `research_plan`, `research_round_started`, `research_source` (including provider), `research_evaluation`, `web_search_provider_completed`, `web_search_provider_failed`, and `research_completed`. Logs include search queries, source titles, publication dates, URLs, and provider names, but never API keys. Keep all API keys in Render environment secrets; never commit them to Git.
