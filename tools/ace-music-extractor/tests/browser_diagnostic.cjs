@@ -92,7 +92,7 @@ function findMp3(value, found = []) {
         console.log("MP3 CHECK FAILED " + safeUrl(candidate) + " (" + error.name + ")");
       }
     }
-    if (verified) console.log("BROWSER DIAGNOSTIC: PASS — a public-page playback request exposed a reachable R2 MP3.");
+    if (verified) console.log("BROWSER DIAGNOSTIC: PASS — a public-page playback request exposed a reachable ACE Music MP3.");
     else {
       console.log("BROWSER DIAGNOSTIC: INCOMPLETE — no reachable MP3 candidate was observed; inspect request/response paths above.");
       process.exitCode = 1;
