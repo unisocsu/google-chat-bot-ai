@@ -194,7 +194,7 @@ def _download_uploaded_image(service, attachments):
         if not resource_name:
             continue
         output = io.BytesIO()
-        request = service.media().download(resourceName=resource_name)
+        request = service.media().download(resourceName=resource_name, alt="media")
         downloader = MediaIoBaseDownload(
             output, request, chunksize=1024 * 1024
         )
