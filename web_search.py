@@ -117,7 +117,7 @@ def search_brave(query):
         "operators": True,
         "operators_fallback": True,
     }
-    is_hebrew = bool(re.search(r"[\\u0590-\\u05FF]", query or ""))
+    is_hebrew = bool(re.search(r"[\u0590-\u05FF]", query or ""))
     country = os.environ.get("BRAVE_SEARCH_COUNTRY", "").strip()
     search_lang = os.environ.get("BRAVE_SEARCH_LANG", "").strip()
     if country or is_hebrew:
