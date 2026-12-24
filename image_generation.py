@@ -139,21 +139,22 @@ def image_editing_configured():
 def _multipart_form_data(fields, file_field, filename, mime_type, file_bytes):
     """Build a multipart/form-data body without an extra dependency."""
     boundary = "----ChatBotPhotoroom" + uuid.uuid4().hex
+    crlf = bytes((13, 10))
     chunks = []
     for name, value in fields:
         chunks.extend([
-            ("--" + boundary + "\\r\\n").encode("ascii"),
-            ('Content-Disposition: form-data; name="{}"\\r\\n\\r\\n'.format(name)).encode("utf-8"),
+            ("--" + boundary).encode("ascii") + crlf,
+            ('Content-Disposition: form-data; name="{}"'.format(name)).encode("utf-8") + crlf + crlf,
             str(value).encode("utf-8"),
-            b"\\r\\n",
+            crlf,
         ])
     chunks.extend([
-        ("--" + boundary + "\\r\\n").encode("ascii"),
-        ('Content-Disposition: form-data; name="{}"; filename="{}"\\r\\n'.format(file_field, filename)).encode("utf-8"),
-        ("Content-Type: {}\\r\\n\\r\\n".format(mime_type)).encode("ascii"),
+        ("--" + boundary).encode("ascii") + crlf,
+        ('Content-Disposition: form-data; name="{}"; filename="{}"'.format(file_field, filename)).encode("utf-8") + crlf,
+        ("Content-Type: {}".format(mime_type)).encode("ascii") + crlf + crlf,
         bytes(file_bytes),
-        b"\\r\\n",
-        ("--" + boundary + "--\\r\\n").encode("ascii"),
+        crlf,
+        ("--" + boundary + "--").encode("ascii") + crlf,
     ])
     return boundary, b"".join(chunks)
 
