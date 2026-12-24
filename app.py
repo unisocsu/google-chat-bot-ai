@@ -9,11 +9,13 @@ from flask import Flask, request, jsonify
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from googleapiclient.discovery import build
-from googleapiclient.http import MediaIoBaseUpload
+from googleapiclient.http import MediaIoBaseDownload, MediaIoBaseUpload
 
 from image_generation import (
     extract_image_prompt,
     generate_image,
+    edit_image,
+    extract_image_edit_prompt,
     image_generation_configured,
     IMAGE_MODEL,
 )
@@ -178,6 +180,116 @@ def _image_followup_prompt(history, current_text):
     )[:1800]
 
 
+def _download_uploaded_image(service, attachments):
+    """Download the first supported uploaded image attachment from a Chat message."""
+    supported_types = {"image/jpeg", "image/png", "image/webp"}
+    for attachment in attachments or []:
+        mime_type = (attachment.get("contentType") or "").lower()
+        if mime_type not in supported_types:
+            continue
+        data_ref = attachment.get("attachmentDataRef") or {}
+        resource_name = data_ref.get("resourceName")
+        if not resource_name:
+            continue
+        output = io.BytesIO()
+        request = service.media().download(resourceName=resource_name)
+        downloader = MediaIoBaseDownload(
+            output, request, chunksize=1024 * 1024
+        )
+        done = False
+        while not done:
+            _, done = downloader.next_chunk()
+            if output.tell() > 10 * 1024 * 1024:
+                raise ValueError("Uploaded image exceeds the 10 MB limit")
+        image_bytes = output.getvalue()
+        if not image_bytes:
+            raise ValueError("Uploaded image is empty")
+        return image_bytes, mime_type
+    return None, None
+
+
+def handle_uploaded_image_edit(service, incoming_text, sender_id, attachments, prompt):
+    """Edit an image attached to the incoming Google Chat message."""
+    if not prompt:
+        status = (
+            "קיבלתי תמונה. כדי לערוך אותה, שלח אותה שוב ובאותה הודעה כתוב "
+            "מה תרצה לשנות — למשל: 'תערוך את התמונה ותוסיף כובע כחול'."
+        )
+        created = _send_image_status(service, status, sender_id, incoming_text)
+        return created, {"provider": "none", "model": "image-edit-instructions"}
+
+    if not image_generation_configured():
+        created = _send_image_status(
+            service,
+            "עריכת התמונות עדיין לא הופעלה. צריך להגדיר ב-Render את "
+            "CLOUDFLARE_ACCOUNT_ID ואת CLOUDFLARE_API_TOKEN.",
+            sender_id, incoming_text,
+        )
+        return created, {"provider": "none", "model": "image-edit-not-configured"}
+
+    try:
+        original_bytes, mime_type = _download_uploaded_image(service, attachments)
+        if not original_bytes:
+            created = _send_image_status(
+                service,
+                "לא הצלחתי לקרוא את התמונה המצורפת. בשלב זה אפשר לערוך תמונות "
+                "שהועלו ישירות ל-Google Chat בפורמט JPEG, PNG או WebP.",
+                sender_id, incoming_text,
+            )
+            return created, {"provider": "none", "model": "image-edit-attachment-unavailable"}
+
+        # Kado translates and clarifies the requested change; Kontext receives
+        # the original image bytes and performs an actual image-to-image edit.
+        try:
+            edit_prompt = generate_flux_prompt(
+                "Edit the supplied image. Preserve its main subject, composition, "
+                "and all details not mentioned in this requested change. "
+                "Apply only this change: " + prompt,
+                sender_id=sender_id,
+            )
+        except Exception as exc:
+            edit_prompt = prompt
+            app.logger.warning(
+                "Image edit prompt enhancement unavailable; using original request (error_type=%s)",
+                type(exc).__name__,
+            )
+
+        edited_bytes = edit_image(original_bytes, mime_type, edit_prompt)
+        media = MediaIoBaseUpload(
+            io.BytesIO(edited_bytes), mimetype="image/jpeg", resumable=False
+        )
+        uploaded = service.media().upload(
+            parent=SPACE_NAME,
+            body={"filename": "ai-edited-image.jpg"},
+            media_body=media,
+        ).execute()
+        created = service.spaces().messages().create(
+            parent=SPACE_NAME,
+            body={
+                "text": "הנה התמונה לאחר העריכה שביקשת.",
+                "attachment": [uploaded],
+            },
+        ).execute()
+        try:
+            save_exchange(
+                SPACE_NAME, sender_id, incoming_text,
+                "[התמונה המצורפת נערכה בהצלחה]",
+            )
+        except Exception:
+            app.logger.exception("Could not save uploaded-image edit exchange")
+        return created, {"provider": "cloudflare", "model": "flux-1-kontext-pro"}
+    except Exception as exc:
+        app.logger.exception(
+            "Uploaded image editing failed (error_type=%s)", type(exc).__name__
+        )
+        created = _send_image_status(
+            service,
+            "מצטער, לא הצלחתי לערוך את התמונה כרגע. אפשר לנסות שוב עם תמונה אחרת או בקשת שינוי קצרה יותר.",
+            sender_id, incoming_text,
+        )
+        return created, {"provider": "cloudflare", "model": "flux-1-kontext-pro"}
+
+
 def handle_image_request(service, incoming_text, sender_id, prompt):
     """Generate and attach an image, or send a short user-facing status message."""
     if not prompt:
@@ -298,6 +410,7 @@ def run_check_cycle():
             sender = msg.get("sender", {})
             sender_id = sender.get("name", "")
             text = msg.get("text", "")
+            attachments = msg.get("attachment") or msg.get("attachments") or []
 
             # Avoid reprocessing messages returned by the overlap window.
             message_name = msg.get("name", "<unknown>")
@@ -312,8 +425,8 @@ def run_check_cycle():
                 _processed_message_names.add(message_name)
                 app.logger.info("Chat message skipped (Google Chat BOT sender): %s", message_name)
                 continue
-            if not text.strip():
-                app.logger.info("Chat message skipped (empty text): %s", message_name)
+            if not text.strip() and not attachments:
+                app.logger.info("Chat message skipped (empty text and no attachments): %s", message_name)
                 _processed_message_names.add(message_name)
                 continue
 
@@ -323,6 +436,24 @@ def run_check_cycle():
             # handled by FLUX rather than answered as ordinary text.
             history = get_history(SPACE_NAME, sender_id)
             app.logger.info("Conversation history loaded: messages=%s", len(history))
+
+            # Uploaded-image edits are handled before ordinary chat or text-to-image routing.
+            image_edit_prompt = extract_image_edit_prompt(text)
+            if attachments and (image_edit_prompt is not None or not text.strip()):
+                created, image_result = handle_uploaded_image_edit(
+                    service, text, sender_id, attachments, image_edit_prompt
+                )
+                created_message_name = created.get("name")
+                if created_message_name:
+                    _processed_message_names.add(created_message_name)
+                _processed_message_names.add(message_name)
+                replied_to.append(msg.get("name"))
+                ai_used.append(image_result)
+                app.logger.info(
+                    "Uploaded image edit handled: provider=%s model=%s",
+                    image_result["provider"], image_result["model"],
+                )
+                continue
 
             # Explicit image commands and contextual image revisions both use FLUX.
             image_prompt = extract_image_prompt(text)
