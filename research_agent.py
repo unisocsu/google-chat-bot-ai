@@ -147,10 +147,13 @@ def run_research(user_question, history_text, planner_call, evaluator_call, sear
             if len(sources) >= MAX_SOURCES:
                 break
 
-        if extract_fn and round_sources:
+        urls_to_extract = [
+            item["url"] for item in round_sources
+            if item.get("url") and not item.get("extracted")
+        ][:5]
+        if extract_fn and urls_to_extract:
             try:
-                selected_urls = [item["url"] for item in round_sources[:5]]
-                extracted = extract_fn(selected_urls, user_question)
+                extracted = extract_fn(urls_to_extract, user_question)
                 for item in round_sources:
                     details = extracted.get(item["url"]) or {}
                     full_text = str(details.get("content") or "").strip()
@@ -161,7 +164,7 @@ def run_research(user_question, history_text, planner_call, evaluator_call, sear
                         item["published_date"] = details["published_date"]
                 print(
                     "research_extraction_completed round={} requested={} extracted={}".format(
-                        round_number, len(selected_urls),
+                        round_number, len(urls_to_extract),
                         sum(1 for item in round_sources if item.get("extracted")),
                     ),
                     flush=True,
