@@ -12,7 +12,7 @@ from web_search import (
     WebSearchError,
     append_source_links,
     format_search_context,
-    search_web,
+    search_all,
     extract_web,
     should_consider_agent_search,
     should_search,
@@ -181,7 +181,7 @@ def generate_reply_with_metadata(incoming_text, sender_id="", history=None):
                 history_text,
                 research_model,
                 research_model,
-                search_web,
+                search_all,
                 force_search=should_search(incoming_text),
                 extract_fn=extract_web,
             )
