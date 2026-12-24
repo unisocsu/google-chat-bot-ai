@@ -1,15 +1,20 @@
-"""Bounded Tavily search integration for the chat bot."""
+"""Multi-engine web search and Tavily page extraction for the chat bot."""
 import json
 import os
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 
 TIMEOUT_SECONDS = 12
 MAX_RESULTS = 5
 MAX_CONTENT_CHARS = 1800
+BRAVE_TIMEOUT_SECONDS = 30
+BRAVE_MAX_URLS = 8
+BRAVE_MAX_TOKENS = 4096
 
 _SEARCH_PATTERNS = [
     r"\b(search|look\s+up|find\s+online|on\s+the\s+web|latest|current|today|right\s+now|recent|news|price|release\s+date|who\s+is|what\s+happened|when\s+is|where\s+is|how\s+much)\b",
@@ -24,7 +29,7 @@ _TRIVIAL_RE = re.compile(
 
 
 class WebSearchError(RuntimeError):
-    """Raised when Tavily is unavailable or returns an invalid response."""
+    """Raised when all configured web search providers fail."""
 
 
 def should_search(text):
@@ -36,14 +41,28 @@ def should_consider_agent_search(text):
     return len(value) >= 12 and not _TRIVIAL_RE.match(value)
 
 
+def _read_json_response(request, timeout):
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            return json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        raise WebSearchError("Search provider returned HTTP {}".format(exc.code)) from exc
+    except (URLError, TimeoutError, OSError) as exc:
+        raise WebSearchError("Search provider connection failed: {}".format(
+            type(exc).__name__
+        )) from exc
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise WebSearchError("Search provider returned invalid JSON") from exc
+
+
 def search_web(query):
-    """Run one Tavily search and preserve publication metadata for source review."""
+    """Run one Tavily search and preserve publication metadata."""
     api_key = os.environ.get("TAVILY_API_KEY", "").strip()
     if not api_key:
         raise WebSearchError("TAVILY_API_KEY is not configured")
     payload = {
         "query": query[:1000],
-        "search_depth": "basic",
+        "search_depth": os.environ.get("TAVILY_SEARCH_DEPTH", "advanced").strip() or "advanced",
         "topic": "general",
         "max_results": MAX_RESULTS,
         "include_answer": False,
@@ -60,16 +79,7 @@ def search_web(query):
         method="POST",
     )
     started = time.monotonic()
-    try:
-        with urlopen(req, timeout=TIMEOUT_SECONDS) as response:
-            data = json.loads(response.read().decode("utf-8"))
-    except HTTPError as exc:
-        raise WebSearchError("Tavily returned HTTP {}".format(exc.code)) from exc
-    except (URLError, TimeoutError, OSError) as exc:
-        raise WebSearchError("Tavily connection failed: {}".format(type(exc).__name__)) from exc
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise WebSearchError("Tavily returned invalid JSON") from exc
-
+    data = _read_json_response(req, TIMEOUT_SECONDS)
     results = []
     for item in (data.get("results") or [])[:MAX_RESULTS]:
         title = str(item.get("title") or "Untitled source")[:250]
@@ -82,20 +92,131 @@ def search_web(query):
                 "content": content,
                 "published_date": str(item.get("published_date") or "")[:80],
                 "score": item.get("score"),
+                "provider": "tavily",
             })
     return {
         "query": str(data.get("query") or query),
         "results": results,
         "duration": time.monotonic() - started,
+        "provider": "tavily",
     }
 
 
+def search_brave(query):
+    """Use Brave's LLM Context endpoint for pre-extracted, agent-ready sources."""
+    api_key = os.environ.get("BRAVE_SEARCH_API_KEY", "").strip()
+    if not api_key:
+        raise WebSearchError("BRAVE_SEARCH_API_KEY is not configured")
+    payload = {
+        "q": (query or "")[:600],
+        "count": 10,
+        "maximum_number_of_urls": BRAVE_MAX_URLS,
+        "maximum_number_of_tokens": BRAVE_MAX_TOKENS,
+        "context_threshold_mode": "balanced",
+        "enable_source_metadata": True,
+        "spellcheck": True,
+        "operators": True,
+        "operators_fallback": True,
+    }
+    country = os.environ.get("BRAVE_SEARCH_COUNTRY", "").strip()
+    search_lang = os.environ.get("BRAVE_SEARCH_LANG", "").strip()
+    if country:
+        payload["country"] = country[:2].upper()
+    if search_lang:
+        payload["search_lang"] = search_lang[:8]
+
+    req = Request(
+        "https://api.search.brave.com/res/v1/llm/context",
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "X-Subscription-Token": api_key,
+        },
+        method="POST",
+    )
+    started = time.monotonic()
+    data = _read_json_response(req, BRAVE_TIMEOUT_SECONDS)
+    grounding = data.get("grounding") or {}
+    metadata = data.get("sources") or {}
+    results = []
+    for item in (grounding.get("generic") or [])[:BRAVE_MAX_URLS]:
+        url = str(item.get("url") or "").strip()
+        if not url:
+            continue
+        source_meta = metadata.get(url) or {}
+        snippets = item.get("snippets") or []
+        content = "\n\n".join(
+            str(snippet).strip() for snippet in snippets if str(snippet).strip()
+        )
+        if not content:
+            content = str(source_meta.get("snippet") or "").strip()
+        age = source_meta.get("age") or []
+        published_date = ""
+        if isinstance(age, list) and len(age) > 1:
+            published_date = str(age[1] or "")
+        elif isinstance(age, str):
+            published_date = age
+        results.append({
+            "title": str(item.get("title") or source_meta.get("title") or url)[:250],
+            "url": url[:1000],
+            "content": content[:6000],
+            "published_date": published_date[:80],
+            "score": None,
+            "provider": "brave",
+            "extracted": bool(content),
+        })
+    return {
+        "query": query,
+        "results": results,
+        "duration": time.monotonic() - started,
+        "provider": "brave",
+    }
+
+
+def search_all(query):
+    """Query every configured independent index concurrently; fail over per provider."""
+    providers = []
+    if os.environ.get("TAVILY_API_KEY", "").strip():
+        providers.append(("tavily", search_web))
+    if os.environ.get("BRAVE_SEARCH_API_KEY", "").strip():
+        providers.append(("brave", search_brave))
+    if not providers:
+        raise WebSearchError("No search provider API keys are configured")
+
+    merged = []
+    failures = []
+    with ThreadPoolExecutor(max_workers=len(providers)) as executor:
+        futures = {executor.submit(fn, query): name for name, fn in providers}
+        for future in as_completed(futures):
+            name = futures[future]
+            try:
+                result = future.result()
+                merged.extend(result.get("results") or [])
+                print("web_search_provider_completed provider={} results={} duration={:.2f}s".format(
+                    name, len(result.get("results") or []),
+                    result.get("duration", 0.0),
+                ), flush=True)
+            except Exception as exc:
+                failures.append("{}: {}".format(name, str(exc)[:180]))
+                print("web_search_provider_failed provider={} error={}".format(
+                    name, str(exc)[:180]
+                ), flush=True)
+    if not merged and failures:
+        raise WebSearchError("; ".join(failures))
+    return {
+        "query": query,
+        "results": merged,
+        "providers": [name for name, _ in providers],
+        "failures": failures,
+    }
+
 
 def extract_web(urls, query):
-    """Extract full, clean page content for a bounded batch of selected search results."""
+    """Extract full page content from selected URLs using Tavily Extract."""
     api_key = os.environ.get("TAVILY_API_KEY", "").strip()
     if not api_key:
-        raise WebSearchError("TAVILY_API_KEY is not configured")
+        return {}
     selected = []
     for url in urls or []:
         value = str(url or "").strip()
@@ -123,16 +244,7 @@ def extract_web(urls, query):
         },
         method="POST",
     )
-    try:
-        with urlopen(req, timeout=18) as response:
-            data = json.loads(response.read().decode("utf-8"))
-    except HTTPError as exc:
-        raise WebSearchError("Tavily Extract returned HTTP {}".format(exc.code)) from exc
-    except (URLError, TimeoutError, OSError) as exc:
-        raise WebSearchError("Tavily Extract connection failed: {}".format(type(exc).__name__)) from exc
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise WebSearchError("Tavily Extract returned invalid JSON") from exc
-
+    data = _read_json_response(req, 18)
     extracted = {}
     for item in data.get("results") or []:
         url = str(item.get("url") or "").strip()
@@ -149,6 +261,7 @@ def extract_web(urls, query):
         ), flush=True)
     return extracted
 
+
 def format_search_context(search_result):
     results = search_result.get("results") or []
     if not results:
@@ -161,8 +274,8 @@ def format_search_context(search_result):
     ]
     for index, item in enumerate(results, 1):
         blocks.append(
-            "[{}] {}\nURL: {}\nPublished: {}\nSnippet: {}".format(
-                index, item["title"], item["url"],
+            "[{}] {}\nURL: {}\nProvider: {}\nPublished: {}\nSnippet / extracted content: {}".format(
+                index, item["title"], item["url"], item.get("provider", "unknown"),
                 item.get("published_date") or "unknown", item["content"]
             )
         )
@@ -173,6 +286,14 @@ def append_source_links(answer, sources):
     if not sources:
         return answer
     lines = ["", "מקורות:"]
-    for index, item in enumerate(sources, 1):
-        lines.append("[{}] {} — {}".format(index, item["title"], item["url"]))
+    seen = set()
+    index = 0
+    for item in sources:
+        url = item.get("url")
+        if not url or url in seen:
+            continue
+        seen.add(url)
+        index += 1
+        title = item.get("title") or url
+        lines.append("[{}] {} — {}".format(index, title, url))
     return answer.rstrip() + "\n\n" + "\n".join(lines)
