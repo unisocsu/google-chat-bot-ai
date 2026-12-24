@@ -126,8 +126,8 @@ Optional environment variables:
 | `TAVILY_API_KEY` | unset | Enables Tavily search and page extraction |
 | `TAVILY_SEARCH_DEPTH` | `advanced` | Tavily depth; `advanced` trades more credits/latency for better recall |
 | `BRAVE_SEARCH_API_KEY` | unset | Enables Brave LLM Context search |
-| `BRAVE_SEARCH_COUNTRY` | unset | Optional two-letter Brave country preference, e.g. `IL` |
-| `BRAVE_SEARCH_LANG` | unset | Optional Brave search-language preference, e.g. `he` |
+| `BRAVE_SEARCH_COUNTRY` | auto | Optional two-letter Brave country preference; Hebrew queries default to `IL` |
+| `BRAVE_SEARCH_LANG` | auto | Hebrew queries use `he`; other queries use `en`; can be overridden |
 | `AGENT_PLANNER_MODEL` | `GEMINI_FALLBACK_MODEL` | Gemini model used for research planning and evidence evaluation |
 
 The planner and evaluator fall back to Kado if Gemini is unavailable. If planning or evaluation fails, the service fails open: it still replies, but marks the evidence as unverified.
