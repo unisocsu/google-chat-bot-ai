@@ -77,7 +77,7 @@ def extract_from_html(page_html: str, page_url: str = "https://acemusic.ai/") ->
     # Public share pages expose the song identifier in their cover image path.
     # The same identifier maps to the public MP3 path used by the page player.
     cover_ids = re.findall(
-        r"""(?:https://(?:www\\.)?acemusic\\.ai)?/data/(so_[A-Za-z0-9_-]+)-cover\\.jpg(?:\\?[^\\s'"<>]*)?""",
+        r"""(?:https://(?:www\.)?acemusic\.ai)?/data/(so_[A-Za-z0-9_-]+)-cover\.jpg(?:\\?[^\\s'"<>]*)?""",
         text,
         flags=re.IGNORECASE,
     )
