@@ -90,6 +90,65 @@ def search_web(query):
     }
 
 
+
+def extract_web(urls, query):
+    """Extract full, clean page content for a bounded batch of selected search results."""
+    api_key = os.environ.get("TAVILY_API_KEY", "").strip()
+    if not api_key:
+        raise WebSearchError("TAVILY_API_KEY is not configured")
+    selected = []
+    for url in urls or []:
+        value = str(url or "").strip()
+        if value and value not in selected:
+            selected.append(value)
+        if len(selected) >= 5:
+            break
+    if not selected:
+        return {}
+    payload = {
+        "urls": selected,
+        "query": (query or "")[:1000],
+        "chunks_per_source": 3,
+        "extract_depth": "basic",
+        "format": "markdown",
+        "include_published_date": True,
+        "timeout": 15,
+    }
+    req = Request(
+        "https://api.tavily.com/extract",
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": "Bearer " + api_key,
+        },
+        method="POST",
+    )
+    try:
+        with urlopen(req, timeout=18) as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except HTTPError as exc:
+        raise WebSearchError("Tavily Extract returned HTTP {}".format(exc.code)) from exc
+    except (URLError, TimeoutError, OSError) as exc:
+        raise WebSearchError("Tavily Extract connection failed: {}".format(type(exc).__name__)) from exc
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise WebSearchError("Tavily Extract returned invalid JSON") from exc
+
+    extracted = {}
+    for item in data.get("results") or []:
+        url = str(item.get("url") or "").strip()
+        raw_content = str(item.get("raw_content") or "")[:6000]
+        if url and raw_content:
+            extracted[url] = {
+                "content": raw_content,
+                "published_date": str(item.get("published_date") or "")[:80],
+            }
+    for item in data.get("failed_results") or []:
+        print("research_extract_failed url={} error={}".format(
+            str(item.get("url") or "")[:300],
+            str(item.get("error") or "unknown")[:140],
+        ), flush=True)
+    return extracted
+
 def format_search_context(search_result):
     results = search_result.get("results") or []
     if not results:
