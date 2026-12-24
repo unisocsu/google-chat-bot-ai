@@ -102,12 +102,9 @@ class ImageGenerationTests(unittest.TestCase):
             image_generation.generate_image("a cat")
         mock_urlopen.assert_not_called()
 
-    @patch.dict(os.environ, {
-        "CLOUDFLARE_ACCOUNT_ID": "a" * 32,
-        "CLOUDFLARE_API_TOKEN": "test-token",
-    }, clear=True)
+    @patch.dict(os.environ, {"PHOTOROOM_API_KEY": "sandbox_test-key"}, clear=True)
     @patch("image_generation.urlopen")
-    def test_edits_uploaded_image_with_flux_kontext(self, mock_urlopen):
+    def test_edits_uploaded_image_with_photoroom_sandbox(self, mock_urlopen):
         original = b"original-image-bytes"
         edited = b"edited-jpeg-bytes"
 
@@ -123,31 +120,50 @@ class ImageGenerationTests(unittest.TestCase):
             def read(self, size=-1):
                 return edited if size < 0 else edited[:size]
 
-        mock_urlopen.side_effect = [
-            FakeResponse({
-                "success": True,
-                "result": {"image": "https://images.example.test/edited.jpg"},
-            }),
-            BinaryResponse(),
-        ]
-
+        mock_urlopen.return_value = BinaryResponse()
         result = image_generation.edit_image(
             original, "image/png", "add a blue hat"
         )
 
         self.assertEqual(result, edited)
-        request = mock_urlopen.call_args_list[0].args[0]
-        self.assertIn(image_generation.IMAGE_EDIT_MODEL, request.full_url)
-        payload = json.loads(request.data.decode("utf-8"))
-        self.assertEqual(payload["prompt"], "add a blue hat")
-        self.assertTrue(payload["input_image"].startswith("data:image/png;base64,"))
-        self.assertEqual(payload["output_format"], "jpeg")
-        self.assertEqual(mock_urlopen.call_count, 2)
+        request = mock_urlopen.call_args.args[0]
+        self.assertEqual(request.full_url, "https://image-api.photoroom.com/v2/edit")
+        self.assertEqual(request.get_header("X-api-key"), "sandbox_test-key")
+        self.assertIn("multipart/form-data; boundary=", request.get_header("Content-type"))
+        body = request.data
+        self.assertIn(b'name="imageFile"; filename="input.png"', body)
+        self.assertIn(b'name="removeBackground"\\r\\n\\r\\nfalse', body)
+        self.assertIn(b'name="referenceBox"\\r\\n\\r\\noriginalImage', body)
+        self.assertIn(b'name="editWithAI.mode"\\r\\n\\r\\nai.auto', body)
+        self.assertIn(b'name="editWithAI.prompt"\\r\\n\\r\\nadd a blue hat', body)
+        self.assertIn(b'name="export.format"\\r\\n\\r\\njpeg', body)
+        self.assertIn(original, body)
+        self.assertEqual(mock_urlopen.call_count, 1)
 
     @patch.dict(os.environ, {}, clear=True)
-    def test_image_edit_requires_cloudflare_configuration(self):
+    @patch("image_generation.urlopen")
+    def test_image_edit_requires_photoroom_configuration(self, mock_urlopen):
         with self.assertRaises(image_generation.ImageGenerationError):
             image_generation.edit_image(b"image", "image/jpeg", "add a hat")
+        mock_urlopen.assert_not_called()
+
+    @patch.dict(os.environ, {"PHOTOROOM_API_KEY": "sandbox_test-key"}, clear=True)
+    @patch("image_generation.urlopen")
+    def test_photoroom_quota_error_is_reported(self, mock_urlopen):
+        from urllib.error import HTTPError
+        mock_urlopen.side_effect = HTTPError(
+            "https://image-api.photoroom.com/v2/edit", 429,
+            "quota", {}, None
+        )
+        with self.assertRaisesRegex(
+            image_generation.ImageGenerationError, "quota limit reached"
+        ):
+            image_generation.edit_image(b"image", "image/jpeg", "add a hat")
+
+    @patch.dict(os.environ, {"PHOTOROOM_API_KEY": "sandbox_test-key"}, clear=True)
+    def test_image_editing_configured_uses_photoroom_key(self):
+        self.assertTrue(image_generation.image_editing_configured())
+
 
 
 if __name__ == "__main__":
