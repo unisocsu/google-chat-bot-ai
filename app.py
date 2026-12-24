@@ -5,6 +5,7 @@ import threading
 import datetime
 import io
 import re
+from urllib.parse import quote
 from flask import Flask, request, jsonify
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request as GoogleAuthRequest
@@ -193,17 +194,22 @@ def _download_uploaded_image(service, attachments):
         resource_name = data_ref.get("resourceName")
         if not resource_name:
             continue
-        output = io.BytesIO()
-        request = service.media().download(resourceName=resource_name, alt="media")
-        downloader = MediaIoBaseDownload(
-            output, request, chunksize=1024 * 1024
+        # The generated Chat API client's media.download() helper resets alt
+        # to "json" internally. Use the already-authorized transport directly
+        # so the required alt=media query parameter is preserved.
+        media_url = (
+            "https://chat.googleapis.com/v1/media/"
+            + quote(resource_name, safe="/")
+            + "?alt=media"
         )
-        done = False
-        while not done:
-            _, done = downloader.next_chunk()
-            if output.tell() > 10 * 1024 * 1024:
-                raise ValueError("Uploaded image exceeds the 10 MB limit")
-        image_bytes = output.getvalue()
+        response, image_bytes = service._http.request(media_url, method="GET")
+        status = int(response.status)
+        if status != 200:
+            raise RuntimeError(
+                "Google Chat media download failed with HTTP {}".format(status)
+            )
+        if len(image_bytes) > 10 * 1024 * 1024:
+            raise ValueError("Uploaded image exceeds the 10 MB limit")
         if not image_bytes:
             raise ValueError("Uploaded image is empty")
         return image_bytes, mime_type
