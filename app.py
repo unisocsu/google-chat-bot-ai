@@ -23,6 +23,7 @@ from ai_providers import (
     generate_reply_with_metadata as generate_ai_reply,
 )
 from conversation_store import get_history, save_exchange
+from ace_music_integration import ExtractionError as AceMusicExtractionError, extract_audio_url, find_share_url, format_audio_reply
 
 app = Flask(__name__)
 
@@ -341,6 +342,45 @@ def run_check_cycle():
                 app.logger.info(
                     "Image request handled: provider=%s model=%s",
                     image_result["provider"], image_result["model"],
+                )
+                continue
+
+            # Public ACE Music share links are resolved before the AI pipeline.
+            # The extracted MP3 URL is sent directly; the share token and audio URL
+            # are deliberately excluded from application logs and conversation storage.
+            ace_share_url = find_share_url(text)
+            if ace_share_url:
+                try:
+                    audio_url = extract_audio_url(ace_share_url)
+                    reply_text = format_audio_reply(audio_url)
+                    ace_status = "success"
+                except AceMusicExtractionError as exc:
+                    reply_text = (
+                        "לא הצלחתי לחלץ קישור MP3 מדף השיתוף כרגע. "
+                        "ודא שהשיתוף ציבורי ונסה שוב."
+                    )
+                    ace_status = "failed"
+                    app.logger.warning(
+                        "ACE Music share extraction failed: error_type=%s",
+                        type(exc).__name__,
+                    )
+
+                created = service.spaces().messages().create(
+                    parent=SPACE_NAME,
+                    body={"text": reply_text},
+                ).execute()
+                created_message_name = created.get("name")
+                if created_message_name:
+                    _processed_message_names.add(created_message_name)
+                _processed_message_names.add(message_name)
+                replied_to.append(msg.get("name"))
+                ai_used.append({
+                    "provider": "acemusic",
+                    "model": "public-share-extractor",
+                })
+                app.logger.info(
+                    "ACE Music share handled: status=%s message=%s",
+                    ace_status, message_name,
                 )
                 continue
 
