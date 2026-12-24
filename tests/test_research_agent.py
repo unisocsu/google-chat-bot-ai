@@ -81,12 +81,15 @@ class ResearchAgentTests(unittest.TestCase):
             providers = ["exa", "firecrawl", "parallel", "tavily", "tinyfish"]
             return {"results": [
                 {
-                    "title": provider + " " + query,
-                    "url": "https://example.com/{}/{}".format(provider, query.replace(" ", "-")),
+                    "title": "{} {} {}".format(provider, query, index),
+                    "url": "https://example.com/{}/{}/{}".format(
+                        provider, query.replace(" ", "-"), index
+                    ),
                     "content": "Evidence",
                     "provider": provider,
                 }
                 for provider in providers
+                for index in range(2)
             ]}
 
         result = run_research("Compare both topics and explain the differences.", "", planner,
