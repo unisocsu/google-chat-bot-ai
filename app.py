@@ -18,7 +18,7 @@ from image_generation import (
     release_image_quota,
     IMAGE_MODEL,
 )
-from ai_providers import AIProviderError, generate_reply_with_metadata as generate_ai_reply
+from ai_providers import (\n    AIProviderError,\n    generate_image_prompt as generate_flux_prompt,\n    generate_reply_with_metadata as generate_ai_reply,\n)
 from conversation_store import get_history, save_exchange
 
 app = Flask(__name__)
@@ -129,6 +129,22 @@ def handle_image_request(service, incoming_text, sender_id, prompt):
         )
         return created, {"provider": "none", "model": "image-not-configured"}
 
+    # DeepSeek (through Kado's managed model) expands the Hebrew idea into
+    # a detailed English prompt before FLUX. Fall back to the original request
+    # if prompt enhancement is temporarily unavailable.
+    try:
+        flux_prompt = generate_flux_prompt(prompt, sender_id=sender_id)
+        app.logger.info(
+            "Image prompt prepared: provider=kado model=kado chars=%s",
+            len(flux_prompt),
+        )
+    except Exception as exc:
+        flux_prompt = prompt
+        app.logger.warning(
+            "Image prompt enhancement unavailable; using original request (error_type=%s)",
+            type(exc).__name__,
+        )
+
     usage_date = None
     try:
         allowed, reason, usage_date = reserve_image_quota(SPACE_NAME, sender_id)
@@ -153,7 +169,7 @@ def handle_image_request(service, incoming_text, sender_id, prompt):
         return created, {"provider": "none", "model": "image-quota-reached"}
 
     try:
-        image_bytes = generate_image(prompt)
+        image_bytes = generate_image(flux_prompt)
         media = MediaIoBaseUpload(
             io.BytesIO(image_bytes), mimetype="image/jpeg", resumable=False
         )
