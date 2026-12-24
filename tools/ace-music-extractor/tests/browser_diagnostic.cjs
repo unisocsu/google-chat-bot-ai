@@ -84,7 +84,7 @@ function findMp3(value, found = []) {
     for (const candidate of mp3Candidates) {
       try {
         const u = new URL(candidate);
-        if (u.protocol !== "https:" || !u.hostname.endsWith(".r2.cloudflarestorage.com") || !u.pathname.toLowerCase().endsWith(".mp3")) continue;
+        if (u.protocol !== "https:" || !(u.hostname.endsWith(".r2.cloudflarestorage.com") || (u.hostname === "acemusic.ai" && u.pathname.startsWith("/data/"))) || !u.pathname.toLowerCase().endsWith(".mp3")) continue;
         const result = await fetch(candidate, { headers: { Range: "bytes=0-0" } });
         console.log("MP3 CHECK " + result.status + " " + safeUrl(candidate) + " content-type=" + (result.headers.get("content-type") || "unknown"));
         if (result.ok || result.status === 206) verified = true;
