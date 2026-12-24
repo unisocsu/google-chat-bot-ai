@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import patch
 
 import web_search
-from web_search import append_source_links, format_search_context, should_search
+from web_search import append_source_links, format_search_context, search_all, search_brave, should_search
 
 
 class FakeResponse:
@@ -42,7 +42,7 @@ class WebSearchTests(unittest.TestCase):
         request = mock_urlopen.call_args.args[0]
         payload = json.loads(request.data.decode("utf-8"))
         self.assertEqual(request.get_header("Authorization"), "Bearer test-tavily-key")
-        self.assertEqual(payload["search_depth"], "basic")
+        self.assertEqual(payload["search_depth"], "advanced")
         self.assertEqual(payload["max_results"], 5)
         self.assertEqual(len(result["results"]), 1)
 
