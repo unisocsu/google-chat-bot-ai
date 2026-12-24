@@ -23,6 +23,14 @@ class ExtractFromHtmlTests(unittest.TestCase):
         page = '{"audio_url":"' + escaped + '"}'
         self.assertEqual(extract_from_html(page), GOOD_URL)
 
+    def test_extracts_public_mp3_from_cover_identifier(self):
+        page = '<img src="https://acemusic.ai/data/so_abc123-cover.jpg?v=123&s=shareid">'
+        self.assertEqual(extract_from_html(page), "https://acemusic.ai/data/so_abc123.mp3")
+
+    def test_extracts_direct_public_acemusic_mp3(self):
+        url = "https://acemusic.ai/data/so_abc123.mp3"
+        self.assertEqual(extract_from_html('<audio src="' + url + '"></audio>'), url)
+
     def test_rejects_non_r2_mp3_host(self):
         with self.assertRaises(ExtractionError):
             extract_from_html('<audio src="https://example.com/song.mp3"></audio>')
