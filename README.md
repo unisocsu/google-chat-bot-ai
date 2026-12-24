@@ -51,6 +51,14 @@ Kado is accessed through its OpenAI-compatible Chat Completions API. The bot sen
 
 For the full fallback chain, configure both API keys. Keep all API keys in Render Secrets / environment variables. Never commit them to Git.
 
+## Persistent conversation memory
+
+Conversation history is stored per Google Chat space and sender in Render PostgreSQL. The most recent 40 messages (20 user/assistant turns by default) are passed to Gemini and Kado alike, including retries and fallback models. Older messages are trimmed automatically.
+
+Set `DATABASE_URL` on the Render web service to the database's **Internal Database URL** (same Oregon region). Keep this value private; do not commit it. If `DATABASE_URL` is absent, the bot remains operational but memory is disabled and logs a warning. Optional `MAX_HISTORY_MESSAGES` controls the number of messages retained in the prompt (default `40`).
+
+The Render free PostgreSQL instance currently has a 30-day expiry. Upgrade it before expiry if you need uninterrupted long-term memory.
+
 ## Adaptive Google Chat polling
 
 The service now checks Google Chat automatically; you no longer need to open `/check` manually.
