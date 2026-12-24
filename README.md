@@ -102,8 +102,25 @@ gunicorn --config gunicorn.conf.py app:app
 
 The current message checkpoint is stored in `/tmp/last_check.json`, which is ephemeral on Render. A persistent checkpoint store and stronger message de-duplication should be added before relying on this for high-volume or restart-sensitive workloads.
 
-## Internet search (Tavily)
+## Autonomous tool planning and internet search (Tavily)
 
-Set `TAVILY_API_KEY` in the Render service environment. The bot uses Tavily's Search API directly; no extra Python package is required. It makes at most one basic-depth search (up to five results) for an incoming message when the user explicitly asks to search/look something up or asks a clearly freshness-sensitive question (for example, latest news, today's information, current prices, or Hebrew equivalents). Ordinary greetings and conversation do not trigger a search.
+Set `TAVILY_API_KEY` in the Render service environment. The bot uses Tavily's Search API directly; no extra Python package is required.
 
-Search results are passed as untrusted reference material to whichever AI provider succeeds. The bot appends the actual result URLs under a `מקורות:` section so users can open them in Google Chat. Search failures are logged without exposing the API key and do not stop the normal Gemini/Kado fallback chain. Basic search costs one Tavily credit per request. The search timeout is 12 seconds and result snippets are length-limited.
+The bot no longer relies only on explicit phrases such as "search the web". For substantial messages, a lightweight planner model decides whether external information would materially improve the answer. It is instructed to search for changing/current facts, recent releases, current people and roles, prices, schedules, news, specific discography/product/version details, and obscure facts; it should answer directly for greetings, creative writing, ordinary explanations, math, and stable common knowledge. Recent conversation turns are supplied to the planner so it can resolve follow-up questions.
+
+Routing behavior:
+1. Explicit search requests and obvious freshness cues bypass the planner and go directly to Tavily.
+2. Other substantial messages are classified by Gemini using `AGENT_PLANNER_MODEL` (defaults to `GEMINI_FALLBACK_MODEL`).
+3. If Gemini cannot plan, Kado is tried as the planner fallback.
+4. If both planner calls fail or return invalid output, the bot fails open and answers normally; it never blocks a reply because planning failed.
+5. At most one basic-depth Tavily search (up to five results) is made per incoming message in this first iteration.
+
+Optional variables:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `AGENT_PLANNER_MODEL` | `GEMINI_FALLBACK_MODEL` | Low-cost Gemini model used for tool-routing decisions |
+
+Search results are passed as untrusted reference material to whichever answer provider succeeds. The bot appends actual result URLs under a `מקורות:` section so users can open them in Google Chat. Search failures are logged without exposing the API key and do not stop the normal Gemini/Kado fallback chain. Basic search costs one Tavily credit per request. The search timeout is 12 seconds and result snippets are length-limited.
+
+Planner decisions are logged without message contents, for example `agent_decision action=search reason=...`, `agent_decision action=answer reason=...`, and `agent_planner_failed`. Keep `TAVILY_API_KEY`, `GEMINI_API_KEY`, and `KADO_API_KEY` in Render environment secrets; never commit them.
