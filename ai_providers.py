@@ -123,6 +123,43 @@ def _generate_kado(text, system_prompt, model, sender_id, history=None):
     return answer.strip()
 
 
+
+IMAGE_PROMPT_SYSTEM = (
+    "You are an expert art director and prompt engineer for FLUX.1 Schnell. "
+    "Convert the user's image idea into one vivid, production-ready English image prompt. "
+    "Preserve the requested subject, action, important attributes, and intended style. "
+    "Improve it with concrete composition, viewpoint, lighting, color palette, materials, "
+    "environment, atmosphere, and useful visual details. Make the image coherent and "
+    "visually striking without adding unrelated subjects. Prefer affirmative visual "
+    "descriptions over lists of things to avoid. If the user requests visible words, "
+    "preserve the exact wording and specify where it appears. Otherwise do not add text, "
+    "logos, signatures, or watermarks. Return only the final English prompt, without "
+    "introductory text, quotation marks, Markdown, or explanations. Keep it concise "
+    "(roughly 70-140 words)."
+)
+
+
+def generate_image_prompt(user_request, sender_id=""):
+    """Use Kado's managed DeepSeek model to turn a user idea into a FLUX prompt."""
+    request_text = (user_request or "").strip()
+    if not request_text:
+        raise AIProviderError("Image description is empty")
+    prompt = _generate_kado(
+        request_text[:1800],
+        IMAGE_PROMPT_SYSTEM,
+        "kado",
+        sender_id,
+        history=None,
+    )
+    prompt = prompt.strip().strip("\"“”")
+    if prompt.startswith("```"):
+        prompt = prompt.strip("`").strip()
+        if prompt.lower().startswith("text"):
+            prompt = prompt[4:].strip()
+    if not prompt:
+        raise AIProviderError("DeepSeek returned an empty image prompt")
+    return prompt[:2048]
+
 def generate_reply_with_metadata(incoming_text, sender_id="", history=None):
     """Search when useful, then use the configured Gemini/Kado fallback chain."""
     system_prompt = os.environ.get("AI_SYSTEM_PROMPT", DEFAULT_SYSTEM_PROMPT)
