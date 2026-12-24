@@ -42,7 +42,7 @@ def _clean_queries(values, fallback):
     return queries
 
 
-def run_research(user_question, history_text, planner_call, evaluator_call, search_fn, force_search=False):
+def run_research(user_question, history_text, planner_call, evaluator_call, search_fn, force_search=False, extract_fn=None):
     """Run at most four bounded searches, with a model judging evidence gaps.
 
     planner_call(prompt, instructions) and evaluator_call(prompt, instructions)
@@ -119,6 +119,7 @@ def run_research(user_question, history_text, planner_call, evaluator_call, sear
                     ), flush=True)
 
         round_added = 0
+        round_sources = []
         for query in round_queries:
             result = results_by_query.get(query) or {}
             for item in result.get("results") or []:
@@ -129,6 +130,7 @@ def run_research(user_question, history_text, planner_call, evaluator_call, sear
                 source = dict(item)
                 source["query"] = query
                 sources.append(source)
+                round_sources.append(source)
                 round_added += 1
                 print(
                     "research_source round={} title={} published={} url={}".format(
@@ -143,6 +145,30 @@ def run_research(user_question, history_text, planner_call, evaluator_call, sear
                     break
             if len(sources) >= MAX_SOURCES:
                 break
+
+        if extract_fn and round_sources:
+            try:
+                selected_urls = [item["url"] for item in round_sources[:5]]
+                extracted = extract_fn(selected_urls, user_question)
+                for item in round_sources:
+                    details = extracted.get(item["url"]) or {}
+                    full_text = str(details.get("content") or "").strip()
+                    if full_text:
+                        item["content"] = full_text[:6000]
+                        item["extracted"] = True
+                    if details.get("published_date"):
+                        item["published_date"] = details["published_date"]
+                print(
+                    "research_extraction_completed round={} requested={} extracted={}".format(
+                        round_number, len(selected_urls),
+                        sum(1 for item in round_sources if item.get("extracted")),
+                    ),
+                    flush=True,
+                )
+            except Exception as exc:
+                print("research_extraction_failed round={} fallback=search_snippets error={}".format(
+                    round_number, str(exc)[:160]
+                ), flush=True)
 
         print("research_round_completed round={} new_sources={} total_sources={}".format(
             round_number, round_added, len(sources)
