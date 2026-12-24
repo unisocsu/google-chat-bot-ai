@@ -3,8 +3,8 @@ import base64
 import json
 import os
 import re
+import uuid
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 
@@ -131,14 +131,38 @@ def generate_image(prompt):
 
 
 
+def image_editing_configured():
+    """Return whether the Photoroom image-editing API key is configured."""
+    return bool(os.environ.get("PHOTOROOM_API_KEY", "").strip())
+
+
+def _multipart_form_data(fields, file_field, filename, mime_type, file_bytes):
+    """Build a multipart/form-data body without an extra dependency."""
+    boundary = "----ChatBotPhotoroom" + uuid.uuid4().hex
+    chunks = []
+    for name, value in fields:
+        chunks.extend([
+            ("--" + boundary + "\\r\\n").encode("ascii"),
+            ('Content-Disposition: form-data; name="{}"\\r\\n\\r\\n'.format(name)).encode("utf-8"),
+            str(value).encode("utf-8"),
+            b"\\r\\n",
+        ])
+    chunks.extend([
+        ("--" + boundary + "\\r\\n").encode("ascii"),
+        ('Content-Disposition: form-data; name="{}"; filename="{}"\\r\\n'.format(file_field, filename)).encode("utf-8"),
+        ("Content-Type: {}\\r\\n\\r\\n".format(mime_type)).encode("ascii"),
+        bytes(file_bytes),
+        b"\\r\\n",
+        ("--" + boundary + "--\\r\\n").encode("ascii"),
+    ])
+    return boundary, b"".join(chunks)
+
+
 def edit_image(image_bytes, mime_type, prompt):
-    """Edit an uploaded image with Cloudflare FLUX.1 Kontext Pro and return JPEG bytes."""
-    account_id = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
-    api_token = os.environ.get("CLOUDFLARE_API_TOKEN", "").strip()
-    if not account_id or not api_token:
-        raise ImageGenerationError("Cloudflare image editing is not configured")
-    if not re.fullmatch(r"[a-fA-F0-9]{32}", account_id):
-        raise ImageGenerationError("CLOUDFLARE_ACCOUNT_ID must be a 32-character account ID")
+    """Edit an uploaded image with Photoroom Edit With AI Sandbox and return JPEG bytes."""
+    api_key = os.environ.get("PHOTOROOM_API_KEY", "").strip()
+    if not api_key:
+        raise ImageGenerationError("Photoroom image editing is not configured")
     if mime_type not in ("image/jpeg", "image/png", "image/webp"):
         raise ImageGenerationError("Only JPEG, PNG, and WebP images can be edited")
     if not isinstance(image_bytes, (bytes, bytearray)) or not image_bytes:
@@ -149,63 +173,49 @@ def edit_image(image_bytes, mime_type, prompt):
     if not prompt:
         raise ImageGenerationError("Please describe the requested image change")
 
-    encoded_image = base64.b64encode(image_bytes).decode("ascii")
-    data_uri = "data:{};base64,{}".format(mime_type, encoded_image)
-    url = (
-        "https://api.cloudflare.com/client/v4/accounts/{}/ai/run/{}"
-        .format(account_id, IMAGE_EDIT_MODEL)
+    fields = [
+        ("removeBackground", "false"),
+        ("referenceBox", "originalImage"),
+        ("editWithAI.mode", "ai.auto"),
+        ("editWithAI.prompt", prompt),
+        ("export.format", "jpeg"),
+    ]
+    filename = {
+        "image/jpeg": "input.jpg",
+        "image/png": "input.png",
+        "image/webp": "input.webp",
+    }[mime_type]
+    boundary, body = _multipart_form_data(
+        fields, "imageFile", filename, mime_type, image_bytes
     )
-    payload = json.dumps(
-        {
-            "prompt": prompt,
-            "input_image": data_uri,
-            "output_format": "jpeg",
-        },
-        ensure_ascii=False,
-    ).encode("utf-8")
     req = Request(
-        url,
-        data=payload,
+        "https://image-api.photoroom.com/v2/edit",
+        data=body,
         headers={
-            "Authorization": "Bearer " + api_token,
-            "Content-Type": "application/json",
+            "x-api-key": api_key,
+            "Content-Type": "multipart/form-data; boundary=" + boundary,
+            "Accept": "image/*",
         },
         method="POST",
     )
     try:
-        with urlopen(req, timeout=IMAGE_TIMEOUT_SECONDS) as response:
-            data = json.loads(response.read().decode("utf-8"))
+        with urlopen(req, timeout=180) as response:
+            content_type = response.headers.get("Content-Type", "").split(";", 1)[0].lower()
+            edited_bytes = response.read(MAX_IMAGE_BYTES + 1)
     except HTTPError as exc:
+        # Do not include the response body or API key in logs or user-facing errors.
+        if exc.code == 429:
+            raise ImageGenerationError(
+                "Photoroom Sandbox quota limit reached (daily or monthly)"
+            ) from exc
         raise ImageGenerationError(
-            "Cloudflare image edit request failed with HTTP {}".format(exc.code)
+            "Photoroom image edit request failed with HTTP {}".format(exc.code)
         ) from exc
     except (URLError, TimeoutError, OSError) as exc:
-        raise ImageGenerationError("Cloudflare image editing is temporarily unavailable") from exc
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise ImageGenerationError("Cloudflare returned an invalid image-edit response") from exc
+        raise ImageGenerationError("Photoroom image editing is temporarily unavailable") from exc
 
-    result = data.get("result") or {}
-    image_ref = result.get("image") or data.get("image")
-    if not data.get("success", True) or not isinstance(image_ref, str):
-        raise ImageGenerationError("Cloudflare did not return an edited image")
-
-    if image_ref.startswith("data:image/"):
-        try:
-            image_bytes = base64.b64decode(image_ref.split(",", 1)[1], validate=True)
-        except (ValueError, IndexError) as exc:
-            raise ImageGenerationError("Cloudflare returned invalid image data") from exc
-    else:
-        parsed = urlparse(image_ref)
-        if parsed.scheme != "https" or not parsed.hostname:
-            raise ImageGenerationError("Cloudflare returned an invalid image URL")
-        try:
-            with urlopen(image_ref, timeout=IMAGE_TIMEOUT_SECONDS) as response:
-                image_bytes = response.read(MAX_IMAGE_BYTES + 1)
-                content_type = response.headers.get("Content-Type", "").split(";", 1)[0].lower()
-        except (HTTPError, URLError, TimeoutError, OSError) as exc:
-            raise ImageGenerationError("Could not download the edited image from Cloudflare") from exc
-        if content_type and not content_type.startswith("image/"):
-            raise ImageGenerationError("Cloudflare returned a non-image download")
-    if not image_bytes or len(image_bytes) > MAX_IMAGE_BYTES:
-        raise ImageGenerationError("Edited image has an unsupported size")
-    return bytes(image_bytes)
+    if not content_type.startswith("image/"):
+        raise ImageGenerationError("Photoroom returned a non-image response")
+    if not edited_bytes or len(edited_bytes) > MAX_IMAGE_BYTES:
+        raise ImageGenerationError("Photoroom returned an image with an unsupported size")
+    return bytes(edited_bytes)
