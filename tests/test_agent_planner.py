@@ -21,10 +21,11 @@ class AgentPlannerTests(unittest.TestCase):
         "GEMINI_API_KEY": "test-gemini-key",
         "AGENT_PLANNER_MODEL": "planner-test",
     }, clear=True)
+    @patch("ai_providers.extract_web", return_value={})
     @patch("ai_providers.search_web")
     @patch("ai_providers._generate_gemini")
     def test_research_planner_fans_out_and_evaluator_accepts_evidence(
-        self, mock_gemini, mock_search
+        self, mock_gemini, mock_search, mock_extract
     ):
         mock_gemini.side_effect = [
             '{"action":"search","queries":["בן צור הזמר אלבום הוויה חלק שני יצא","בן צור דיסקוגרפיה אלבומים 2026"],"rationale":"verify latest release"}',
@@ -79,12 +80,13 @@ class AgentPlannerTests(unittest.TestCase):
         "KADO_API_KEY": "test-kado-key",
         "KADO_MODEL": "kado-test",
     }, clear=True)
+    @patch("ai_providers.extract_web", return_value={})
     @patch("ai_providers.search_web")
     @patch("ai_providers._generate_gemini")
     @patch("ai_providers._generate_kado")
     @patch("ai_providers.time.sleep")
     def test_kado_can_plan_and_evaluate_if_gemini_is_unavailable(
-        self, mock_sleep, mock_kado, mock_gemini, mock_search
+        self, mock_sleep, mock_kado, mock_gemini, mock_search, mock_extract
     ):
         mock_gemini.side_effect = ai_providers.AIProviderError("Gemini unavailable")
         mock_kado.side_effect = [
