@@ -39,3 +39,25 @@ jobs:
           PYTHONPATH: tools/ace-music-extractor
           ACE_MUSIC_SHARE_URL: "https://acemusic.ai/song/mwtrwc3zffra?sh=hR3Cy5CIL2E"
         run: python tools/ace-music-extractor/tests/live_smoke.py
+
+  browser-diagnostic:
+    name: Headless Chromium network diagnostic
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Playwright and Chromium
+        run: |
+          npm install --no-save playwright
+          npx playwright install --with-deps chromium
+
+      - name: Load public share page and inspect playback requests
+        env:
+          ACE_MUSIC_SHARE_URL: "https://acemusic.ai/song/mwtrwc3zffra?sh=hR3Cy5CIL2E"
+        run: node tools/ace-music-extractor/tests/browser_diagnostic.cjs
