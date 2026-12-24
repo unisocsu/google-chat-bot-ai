@@ -21,7 +21,7 @@ class AgentPlannerTests(unittest.TestCase):
         "GEMINI_API_KEY": "test-gemini-key",
         "AGENT_PLANNER_MODEL": "planner-test",
     }, clear=True)
-    @patch("ai_providers.extract_web", return_value={})
+    @patch("ai_providers.extract_web", return_value={"https://example.com/discography": {"content": "Full page confirms the second album section was released on 2026-12-20.", "published_date": "2026-12-20"}})
     @patch("ai_providers.search_web")
     @patch("ai_providers._generate_gemini")
     def test_research_planner_fans_out_and_evaluator_accepts_evidence(
@@ -47,6 +47,8 @@ class AgentPlannerTests(unittest.TestCase):
         )
 
         self.assertEqual(mock_search.call_count, 2)
+        mock_extract.assert_called_once()
+        self.assertIn("Full page confirms", mock_gemini.call_args_list[1].args[0])
         self.assertTrue(result["web_searched"])
         self.assertEqual(result["web_result_count"], 1)
         self.assertIn("https://example.com/discography", result["text"])
