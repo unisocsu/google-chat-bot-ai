@@ -28,7 +28,7 @@ DEFAULT_SYSTEM_PROMPT = (
 # This instruction is appended even when AI_SYSTEM_PROMPT is customized.
 # Image generation itself is executed by app.py, not by a model-side tool call.
 IMAGE_CAPABILITY_INSTRUCTIONS = (
-    "\\n\\nיכולת יצירת תמונות — הוראה מחייבת: למערכת יש מנגנון פעיל ליצירת תמונות "
+    "\n\nיכולת יצירת תמונות — הוראה מחייבת: למערכת יש מנגנון פעיל ליצירת תמונות "
     "באמצעות DeepSeek דרך Kado לשיפור הפרומפט, ולאחר מכן Cloudflare Workers AI "
     "עם FLUX.1 Schnell ליצירה ולהעלאה ל-Google Chat. בקשת יצירה מפורשת מנותבת "
     "בקוד למנגנון הזה. לעולם אל תטען שאין למערכת כלי או יכולת ליצור תמונות, "
