@@ -10,9 +10,7 @@ visitor.
 
 ## Status
 
-**Experimental / not yet verified against a live ACE Music page.** The page
-HTML is not currently retrievable in the automated test environment. The test
-suite uses representative HTML fixtures; a live smoke test is still required.
+**Live verified (2026-12-24).** GitHub Actions successfully loaded a public share page in headless Chromium, observed the player request the MP3, and verified that the audio endpoint returned HTTP 206 with content type `audio/mpeg`.
 
 ## Requirements
 
@@ -63,9 +61,8 @@ yt-dlp "https://acemusic.ai/song/SONG_ID?sh=SHARE_TOKEN"
 
 - Only HTTPS share URLs on `acemusic.ai` are accepted.
 - Redirects are restricted to ACE Music hosts.
-- Only MP3 URLs on Cloudflare R2 hosts are returned.
+- Public MP3 URLs on `acemusic.ai/data/` and signed MP3 URLs on Cloudflare R2 are supported.
 - The share page is capped at 5 MiB and requests time out after 20 seconds.
 - The resulting MP3 link is temporary; resolve it again whenever a fresh link
   is needed.
-- ACE Music may change its page/player implementation. If no MP3 URL is
-  embedded in the public HTML, the parser will fail clearly rather than guess.
+- ACE Music may change its page/player implementation. The share-page HTML exposes a song identifier in its cover image path; the resolver maps that identifier to the public player MP3 path. A headless Chromium diagnostic independently verifies the live page/player behavior.
