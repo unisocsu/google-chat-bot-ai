@@ -40,7 +40,7 @@ class AgentPlannerTests(unittest.TestCase):
         }
 
         result = ai_providers.generate_reply_with_metadata(
-            "איזה אלבום בן צור הוציא לאחרונה?"
+            "מה אתה יודע על הדיסקוגרפיה של בן צור?"
         )
 
         mock_search.assert_called_once_with("בן צור האלבום האחרון דיסקוגרפיה")
@@ -98,7 +98,7 @@ class AgentPlannerTests(unittest.TestCase):
         }
 
         result = ai_providers.generate_reply_with_metadata(
-            "What is the latest stable version of Python?"
+            "Which Python release is recommended for a new project?"
         )
 
         mock_search.assert_called_once_with("What is the latest stable version of Python?")
