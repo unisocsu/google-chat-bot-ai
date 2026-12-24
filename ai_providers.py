@@ -24,6 +24,20 @@ DEFAULT_SYSTEM_PROMPT = (
     "אתה עוזר מועיל, מדויק וידידותי. ענה בשפה שבה המשתמש פנה אליך, "
     "אלא אם ביקש אחרת. אם אינך יודע, אמור זאת בכנות."
 )
+
+# This instruction is appended even when AI_SYSTEM_PROMPT is customized.
+# Image generation itself is executed by app.py, not by a model-side tool call.
+IMAGE_CAPABILITY_INSTRUCTIONS = (
+    "\\n\\nיכולת יצירת תמונות — הוראה מחייבת: למערכת יש מנגנון פעיל ליצירת תמונות "
+    "באמצעות DeepSeek דרך Kado לשיפור הפרומפט, ולאחר מכן Cloudflare Workers AI "
+    "עם FLUX.1 Schnell ליצירה ולהעלאה ל-Google Chat. בקשת יצירה מפורשת מנותבת "
+    "בקוד למנגנון הזה. לעולם אל תטען שאין למערכת כלי או יכולת ליצור תמונות, "
+    "ואל תציג יצירה כבלתי אפשרית. אל תמציא תמונה, קובץ או הצלחה: רק הקוד יכול "
+    "לאשר שהתמונה נוצרה ונשלחה. אם משתמש מבקש תמונה או שינוי בתמונה שנוצרה "
+    "קודם, התייחס לכך כבקשת יצירה/עדכון והפעל את מנגנון התמונות; אם אינך בטוח "
+    "שהבקשה נותבה, אל תכחיש את היכולת — בקש ניסוח קצר וברור כגון 'תצייר לי ...'. "
+    "כאשר יצירה או העלאה נכשלות, דווח רק על הכשל בפועל."
+)
 TIMEOUT_SECONDS = 20
 DEFAULT_GEMINI_MODEL = "gemini-3.8-flash"
 DEFAULT_GEMINI_FALLBACK_MODEL = "gemini-3.5-flash-lite"
@@ -162,7 +176,10 @@ def generate_image_prompt(user_request, sender_id=""):
 
 def generate_reply_with_metadata(incoming_text, sender_id="", history=None):
     """Search when useful, then use the configured Gemini/Kado fallback chain."""
-    system_prompt = os.environ.get("AI_SYSTEM_PROMPT", DEFAULT_SYSTEM_PROMPT)
+    system_prompt = (
+        os.environ.get("AI_SYSTEM_PROMPT", DEFAULT_SYSTEM_PROMPT)
+        + IMAGE_CAPABILITY_INSTRUCTIONS
+    )
     primary_model = os.environ.get("AI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
     fallback_model = (os.environ.get("GEMINI_FALLBACK_MODEL", "").strip()
                       or DEFAULT_GEMINI_FALLBACK_MODEL)
