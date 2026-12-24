@@ -95,5 +95,5 @@ class ImageGenerationTests(unittest.TestCase):
         self.assertIsNone(usage_date)
 
 
-if not __name__ == "__main__":
+if __name__ == "__main__":
     unittest.main()
