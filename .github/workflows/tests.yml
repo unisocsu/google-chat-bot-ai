@@ -1,0 +1,22 @@
+name: Tests
+
+on:
+  push:
+    branches: ["main", "feature/**"]
+  pull_request:
+    branches: ["main", "feature/multi-provider-ai"]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+      - name: Compile Python files
+        run: python -m compileall -q app.py ai_providers.py image_generation.py web_search.py research_agent.py get_refresh_token.py tests
+      - name: Run provider tests
+        run: python -m unittest discover -s tests -v
