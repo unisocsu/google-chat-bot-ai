@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from yt_dlp.extractor.common import InfoExtractor
+from yt_dlp.utils import ExtractorError
 
 from ace_music_extractor.core import ExtractionError, extract_audio_url
 
@@ -17,7 +18,7 @@ class AceMusicIE(InfoExtractor):
         try:
             audio_url = extract_audio_url(url)
         except ExtractionError as exc:
-            raise self._error(str(exc))
+            raise ExtractorError(str(exc))
 
         return {
             "id": song_id,
