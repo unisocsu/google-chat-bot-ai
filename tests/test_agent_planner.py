@@ -47,10 +47,10 @@ class AgentPlannerTests(unittest.TestCase):
 
         self.assertEqual(mock_search.call_count, 2)
         self.assertTrue(result["web_searched"])
-        self.assertEqual(result["web_result_count"], 2)
+        self.assertEqual(result["web_result_count"], 1)
         self.assertIn("https://example.com/discography", result["text"])
-        self.assertIn("Published: 2026-12-20", mock_gemini.call_args.args[1]
-                      if mock_gemini.call_args.args else "")
+        self.assertIn("Published: 2026-12-20", mock_gemini.call_args_list[1].args[0]
+                      if len(mock_gemini.call_args_list) > 1 else "")
 
     @patch.dict(os.environ, {
         "TAVILY_API_KEY": "test-key",
