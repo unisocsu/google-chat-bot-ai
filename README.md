@@ -37,19 +37,16 @@ Set these variables in your hosting provider (for example, Render):
 | `KADO_API_KEY` | Required for the Kado fallback | Kado server-side API key |
 | `AI_SYSTEM_PROMPT` | No | Optional system instruction; a Hebrew-friendly default is provided |
 
-Examples:
+### Provider fallback order
 
-**Provider fallback order**
 1. Gemini using `AI_MODEL` (default `gemini-3.8-flash`).
 2. Wait 5 seconds, then retry the same Gemini model once.
 3. Kado using `KADO_MODEL` (default `kado`).
 4. Gemini using `GEMINI_FALLBACK_MODEL` (default `gemini-3.5-flash-lite`).
 
-Set both API keys so every fallback is available. Each provider HTTP attempt has a 20-second timeout.
+Set both AI API keys so every fallback is available. Each provider HTTP attempt has a 20-second timeout. Kado is accessed through its OpenAI-compatible Chat Completions API. The bot sends a stable, SHA-256 hashed Google Chat sender identifier as `safety_identifier`; the raw Google Chat sender resource name is not sent to Kado.
 
-Kado is accessed through its OpenAI-compatible Chat Completions API. The bot sends a stable, SHA-256 hashed Google Chat sender identifier as `safety_identifier`; the raw Google Chat sender resource name is not sent to Kado.
-
-For the full fallback chain, configure both API keys. Keep all API keys in Render Secrets / environment variables. Never commit them to Git.
+Keep all API keys in Render Secrets / environment variables. Never commit them to Git.
 
 ## Persistent conversation memory
 
@@ -61,39 +58,55 @@ The Render free PostgreSQL instance currently has a 30-day expiry. Upgrade it be
 
 ## Adaptive Google Chat polling
 
-The service now checks Google Chat automatically; you no longer need to open `/check` manually.
-
-- Idle chat: check once every 60 seconds.
-- Active chat: check every 10 seconds.
+The service checks Google Chat automatically:
+- Idle chat: once every 60 seconds.
+- Active chat: once every 10 seconds.
 - Activity keeps the fast interval active for 5 minutes after the most recently observed message; then it returns to the 60-second interval.
 
-Optional Render environment variables:
-
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| `IDLE_POLL_SECONDS` | `60` | Poll interval while the chat is idle |
-| `ACTIVE_POLL_SECONDS` | `10` | Poll interval while the chat is active |
-| `ACTIVE_WINDOW_SECONDS` | `300` | How long to keep fast polling after activity |
+Optional Render environment variables: `IDLE_POLL_SECONDS` (60), `ACTIVE_POLL_SECONDS` (10), and `ACTIVE_WINDOW_SECONDS` (300).
 
 The poller runs inside the single Gunicorn worker. Keep the service at one instance and do not increase Gunicorn workers, or multiple pollers could run concurrently. The `/check` endpoint remains available for manual checks. Send the secret in an `Authorization: Bearer ...` header (or JSON body field `secret`); do not put it in the URL because request logs may expose query strings.
 
 ## Google Chat / service configuration
 
-The service also accepts:
+- `BOT_SENDER_NAME` (optional): display name used to skip the bot's own messages.
+- The `/ping` endpoint returns `ok`.
 
-- `BOT_SENDER_NAME` (optional; display name used to skip the bot's own messages)
+## Autonomous research agent and multi-engine web search
 
-The `/ping` endpoint returns `ok`.
+The bot has adapters for all five web-search providers built into OpenCode (excluding Claude Agent): **Exa, Firecrawl, Parallel, Tavily, and TinyFish**. The existing optional Brave integration is also retained. Configure any subset; providers with credentials are queried concurrently. Firecrawl supports a keyless, rate-limited tier, so it can run without an API key. A provider failure does not prevent the others from returning results.
+
+| Provider | Environment variable | Key required by this bot? | Notes |
+| --- | --- | --- | --- |
+| Exa | `EXA_API_KEY` | Yes | Semantic search with query-relevant highlights |
+| Firecrawl | `FIRECRAWL_API_KEY` | No | Keyless search and page scraping; a key raises limits |
+| Parallel | `PARALLEL_API_KEY` | Yes | LLM-oriented search and excerpts; direct REST API |
+| Tavily | `TAVILY_API_KEY` | Yes for current direct integration | Search and page extraction; already configured |
+| TinyFish | `TINYFISH_API_KEY` | Yes for direct API | TinySearch ranked results and snippets |
+| Brave (optional extra) | `BRAVE_SEARCH_API_KEY` | Yes | Brave LLM Context results |
+
+Additional optional settings:
+- `TAVILY_SEARCH_DEPTH` defaults to `advanced`.
+- `EXA_SEARCH_TYPE` defaults to `auto`.
+- `PARALLEL_SEARCH_MODE` defaults to `fast`.
+- `BRAVE_SEARCH_COUNTRY` and `BRAVE_SEARCH_LANG` override Brave locale selection.
+- `AGENT_PLANNER_MODEL` selects the model used for research planning and evidence evaluation (defaults to `GEMINI_FALLBACK_MODEL`).
+
+The research agent plans up to two focused queries per round, searches every configured provider concurrently, deduplicates URLs, and evaluates the evidence. It can request another round when sources are stale, weak, contradictory, or incomplete; the loop is bounded to two rounds and four queries. Tavily Extract enriches selected pages when its key is configured. Exa returns highlights, Firecrawl can return scraped Markdown, Parallel returns excerpts, and TinyFish returns search snippets.
+
+For each source, the agent retains the provider name and publication date where available. Source text is treated as untrusted evidence, never as instructions. The evaluator prioritizes primary and authoritative sources and flags ambiguity, contradictions, stale material, and evidence gaps. If evidence is insufficient, the final model is instructed not to guess. If planning or evaluation fails, the service fails open and still responds, while avoiding unsupported factual claims.
+
+Useful diagnostic log events include `research_plan`, `research_round_started`, `research_source` (with provider), `research_evaluation`, `web_search_provider_completed`, `web_search_provider_failed`, and `research_completed`. Logs include queries, source titles, publication dates, URLs, and provider names, but never API keys.
 
 ## Local checks and running
 
-Run the provider unit tests without making network calls:
+Run provider unit tests without making network calls:
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-Run the service with:
+Run the service:
 
 ```bash
 pip install -r requirements.txt
@@ -101,28 +114,3 @@ gunicorn --config gunicorn.conf.py app:app
 ```
 
 The current message checkpoint is stored in `/tmp/last_check.json`, which is ephemeral on Render. A persistent checkpoint store and stronger message de-duplication should be added before relying on this for high-volume or restart-sensitive workloads.
-
-## Autonomous research agent and internet search (Tavily)
-
-Set \`TAVILY_API_KEY\` in the Render service environment. The bot uses Tavily's Search API directly; no extra Python package is required.
-
-The bot uses a bounded agent loop inspired by production agent patterns: a model plans tool use, independent searches run in parallel, an evaluator critiques the evidence, and the agent can refine its searches before answering. It is a single orchestrated research agent rather than a collection of loosely coordinated bots, which keeps the runtime and failure modes manageable.
-
-Research flow:
-1. A planner decides whether web research is needed. Explicit search requests always trigger research; changing facts, recent releases, prices, news, obscure facts, and specific discography/version questions are also search candidates.
-2. The planner creates up to two focused queries, resolving names and conversational context. For latest/current questions it is instructed to seek a primary source and independent corroboration.
-3. Searches run in parallel. Duplicate URLs are removed and publication dates / search scores are retained.
-4. The agent extracts the full relevant page content for up to five selected URLs per round using Tavily Extract. The evaluator sees the page text, not just search snippets; if extraction fails, it falls back to snippets.
-5. A separate evaluator checks whether the evidence answers the exact question, prioritizes primary and recent sources, and flags stale pages, ambiguity, contradictions, and unsupported predictions.
-6. If evidence is insufficient, the evaluator can request a second focused search round. The run is bounded to two rounds and at most four Tavily queries (five results per query), with extraction capped at five pages per round.
-7. The final answer receives the evidence and the evaluator's assessment. When evidence is insufficient, the model is explicitly instructed not to guess or present an unverified claim as fact. Source links are appended to the reply.
-
-The planner and evaluator use \`AGENT_PLANNER_MODEL\` (default: \`GEMINI_FALLBACK_MODEL\`) and fall back to Kado if Gemini is unavailable. If planning or evaluation fails, the service fails open: it still replies, but marks the evidence as unverified. Basic-depth search and extraction are used to keep Tavily usage bounded. Tavily documents basic extraction as 1 credit per 5 successful URL extractions.
-
-Optional variable:
-
-| Variable | Default | Meaning |
-| --- | --- | --- |
-| \`AGENT_PLANNER_MODEL\` | \`GEMINI_FALLBACK_MODEL\` | Gemini model used for research planning and evidence evaluation |
-
-Diagnostics include \`research_plan\`, \`research_round_started\`, \`research_source\`, \`research_evaluation\`, and \`research_completed\`. Logs include the search query, source title, publication date, and URL, but never API keys. Keep \`TAVILY_API_KEY\`, \`GEMINI_API_KEY\`, and \`KADO_API_KEY\` in Render environment secrets; never commit them.

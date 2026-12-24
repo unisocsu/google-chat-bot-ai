@@ -22,7 +22,7 @@ class AgentPlannerTests(unittest.TestCase):
         "AGENT_PLANNER_MODEL": "planner-test",
     }, clear=True)
     @patch("ai_providers.extract_web", return_value={"https://example.com/discography": {"content": "Full page confirms the second album section was released on 2026-12-20.", "published_date": "2026-12-20"}})
-    @patch("ai_providers.search_web")
+    @patch("ai_providers.search_all")
     @patch("ai_providers._generate_gemini")
     def test_research_planner_fans_out_and_evaluator_accepts_evidence(
         self, mock_gemini, mock_search, mock_extract
@@ -60,7 +60,7 @@ class AgentPlannerTests(unittest.TestCase):
         "GEMINI_API_KEY": "test-gemini-key",
         "AGENT_PLANNER_MODEL": "planner-test",
     }, clear=True)
-    @patch("ai_providers.search_web")
+    @patch("ai_providers.search_all")
     @patch("ai_providers._generate_gemini")
     def test_planner_can_answer_without_search(self, mock_gemini, mock_search):
         mock_gemini.side_effect = [
@@ -83,7 +83,7 @@ class AgentPlannerTests(unittest.TestCase):
         "KADO_MODEL": "kado-test",
     }, clear=True)
     @patch("ai_providers.extract_web", return_value={})
-    @patch("ai_providers.search_web")
+    @patch("ai_providers.search_all")
     @patch("ai_providers._generate_gemini")
     @patch("ai_providers._generate_kado")
     @patch("ai_providers.time.sleep")

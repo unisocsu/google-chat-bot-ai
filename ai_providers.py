@@ -12,8 +12,9 @@ from web_search import (
     WebSearchError,
     append_source_links,
     format_search_context,
-    search_web,
+    search_all,
     extract_web,
+    has_search_provider,
     should_consider_agent_search,
     should_search,
 )
@@ -58,7 +59,6 @@ def _post_json(url, payload, headers=None):
 
 
 def _opaque_user_id(sender_id):
-    # Google Chat resource names are stable but should not be sent to Kado directly.
     source = sender_id or "google-chat-default-user"
     return hashlib.sha256(source.encode("utf-8")).hexdigest()
 
@@ -67,7 +67,6 @@ def _generate_gemini(text, system_prompt, model, history=None):
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
         raise AIProviderError("GEMINI_API_KEY is not configured")
-
     model = model or DEFAULT_GEMINI_MODEL
     url = "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent".format(
         quote(model, safe="-._")
@@ -97,7 +96,6 @@ def _generate_kado(text, system_prompt, model, sender_id, history=None):
     api_key = os.environ.get("KADO_API_KEY")
     if not api_key:
         raise AIProviderError("KADO_API_KEY is not configured")
-
     payload = {
         "model": model or "kado",
         "safety_identifier": _opaque_user_id(sender_id),
@@ -108,8 +106,7 @@ def _generate_kado(text, system_prompt, model, sender_id, history=None):
     }
     data = _post_json(
         "https://api.kado.so/v1/chat/completions",
-        payload,
-        {"Authorization": "Bearer " + api_key},
+        payload, {"Authorization": "Bearer " + api_key},
     )
     choices = data.get("choices") or []
     if not choices:
@@ -132,14 +129,12 @@ def generate_reply_with_metadata(incoming_text, sender_id="", history=None):
     primary_model = os.environ.get("AI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
     fallback_model = (os.environ.get("GEMINI_FALLBACK_MODEL", "").strip()
                       or DEFAULT_GEMINI_FALLBACK_MODEL)
-    failures = []
-    sources = []
-    web_searched = False
+    failures, sources, web_searched = [], [], False
 
-    # Research agent: plan multiple queries, search in parallel, evaluate evidence,
-    # and perform one bounded refinement round when important gaps remain.
-    tavily_enabled = bool(os.environ.get("TAVILY_API_KEY", "").strip())
-    if tavily_enabled and (
+    # Research is enabled when at least one web provider is usable. Firecrawl
+    # provides a keyless, rate-limited path; the others are enabled by credentials.
+    research_enabled = has_search_provider()
+    if research_enabled and (
         should_search(incoming_text) or should_consider_agent_search(incoming_text)
     ):
         planner_model = (
@@ -149,9 +144,7 @@ def generate_reply_with_metadata(incoming_text, sender_id="", history=None):
 
         def research_model(prompt, instructions):
             try:
-                return _generate_gemini(
-                    prompt, instructions, planner_model, history=None
-                )
+                return _generate_gemini(prompt, instructions, planner_model, history=None)
             except Exception as gemini_exc:
                 try:
                     result = _generate_kado(
@@ -160,8 +153,7 @@ def generate_reply_with_metadata(incoming_text, sender_id="", history=None):
                     print(
                         "research_model_fallback from=gemini to=kado error={}".format(
                             str(gemini_exc)[:120]
-                        ),
-                        flush=True,
+                        ), flush=True,
                     )
                     return result
                 except Exception:
@@ -169,28 +161,21 @@ def generate_reply_with_metadata(incoming_text, sender_id="", history=None):
 
         history_text = "\n".join(
             "{}: {}".format(
-                item.get("role", "user"),
-                str(item.get("content", ""))[:700],
+                item.get("role", "user"), str(item.get("content", ""))[:700],
             )
             for item in (history or [])[-6:]
         )
         started = time.monotonic()
         try:
             research = run_research(
-                incoming_text,
-                history_text,
-                research_model,
-                research_model,
-                search_web,
-                force_search=should_search(incoming_text),
+                incoming_text, history_text, research_model, research_model,
+                search_all, force_search=should_search(incoming_text),
                 extract_fn=extract_web,
             )
             sources = research["results"]
             web_searched = bool(sources)
             if sources:
-                search_context, sources = format_search_context(
-                    {"results": sources}
-                )
+                search_context, sources = format_search_context({"results": sources})
                 system_prompt += "\n\n" + search_context
                 system_prompt += (
                     "\n\nResearch quality assessment: "
@@ -205,36 +190,28 @@ def generate_reply_with_metadata(incoming_text, sender_id="", history=None):
             print(
                 "research_completed searched={} queries={} rounds={} sources={} "
                 "enough={} duration={:.2f}s".format(
-                    web_searched,
-                    len(research.get("queries") or []),
-                    research.get("rounds", 0),
-                    len(sources),
-                    research.get("enough", False),
-                    time.monotonic() - started,
-                ),
-                flush=True,
+                    web_searched, len(research.get("queries") or []),
+                    research.get("rounds", 0), len(sources),
+                    research.get("enough", False), time.monotonic() - started,
+                ), flush=True,
             )
         except Exception as exc:
-            # Research is optional and must never block the provider fallback chain.
             print(
                 "research_agent_failed fallback=answer_without_web error={}".format(
                     str(exc)[:200]
-                ),
-                flush=True,
+                ), flush=True,
             )
-    elif should_search(incoming_text) and not tavily_enabled:
-        print("web_search_skipped reason=missing_TAVILY_API_KEY", flush=True)
+    elif should_search(incoming_text):
+        print("web_search_skipped reason=no_search_provider_configured", flush=True)
     else:
         print("agent_decision action=answer reason=planner_not_needed", flush=True)
 
     def attempt(provider, model, callback):
         try:
-            answer = callback()
-            answer = append_source_links(answer, sources)
+            answer = append_source_links(callback(), sources)
             return {
                 "text": answer, "provider": provider, "model": model,
-                "fallback_errors": failures,
-                "web_searched": web_searched,
+                "fallback_errors": failures, "web_searched": web_searched,
                 "web_result_count": len(sources),
             }
         except Exception as exc:
@@ -245,25 +222,20 @@ def generate_reply_with_metadata(incoming_text, sender_id="", history=None):
                      lambda: _generate_gemini(incoming_text, system_prompt, primary_model, history))
     if result:
         return result
-
     time.sleep(5)
-    # Preserve the exact same conversation history on the Gemini retry.
     result = attempt("gemini", primary_model,
                      lambda: _generate_gemini(incoming_text, system_prompt, primary_model, history))
     if result:
         return result
-
     kado_model = os.environ.get("KADO_MODEL", "").strip() or "kado"
     result = attempt("kado", kado_model,
                      lambda: _generate_kado(incoming_text, system_prompt, kado_model, sender_id, history))
     if result:
         return result
-
     result = attempt("gemini", fallback_model,
                      lambda: _generate_gemini(incoming_text, system_prompt, fallback_model, history))
     if result:
         return result
-
     summary = "; ".join("{}({}): {}".format(item["provider"], item["model"], item["error"])
                         for item in failures)
     raise AIProviderError("All AI fallback attempts failed: " + summary[:1200])
