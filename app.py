@@ -3,11 +3,21 @@ import json
 import time
 import threading
 import datetime
+import io
 from flask import Flask, request, jsonify
 from google.oauth2.credentials import Credentials
 from google.auth.transport.requests import Request as GoogleAuthRequest
 from googleapiclient.discovery import build
+from googleapiclient.http import MediaIoBaseUpload
 
+from image_generation import (
+    extract_image_prompt,
+    generate_image,
+    image_generation_configured,
+    reserve_image_quota,
+    release_image_quota,
+    IMAGE_MODEL,
+)
 from ai_providers import AIProviderError, generate_reply_with_metadata as generate_ai_reply
 from conversation_store import get_history, save_exchange
 
@@ -90,6 +100,93 @@ def generate_reply(incoming_text: str, sender_id: str = "") -> str:
     return generate_ai_reply(incoming_text, sender_id=sender_id)["text"]
 
 
+def _send_image_status(service, text, sender_id, incoming_text):
+    created = service.spaces().messages().create(
+        parent=SPACE_NAME, body={"text": text}
+    ).execute()
+    try:
+        save_exchange(SPACE_NAME, sender_id, incoming_text, text)
+    except Exception:
+        app.logger.exception("Could not save image-command conversation exchange")
+    return created
+
+
+def handle_image_request(service, incoming_text, sender_id, prompt):
+    """Generate and attach an image, or send a short user-facing status message."""
+    if not prompt:
+        created = _send_image_status(
+            service, "בשמחה! איזו תמונה תרצה שאצור? תאר לי אותה במילים.",
+            sender_id, incoming_text,
+        )
+        return created, {"provider": "none", "model": "image-prompt-needed"}
+
+    if not image_generation_configured():
+        created = _send_image_status(
+            service,
+            "יצירת התמונות עדיין לא הופעלה. צריך להגדיר ב-Render את "
+            "CLOUDFLARE_ACCOUNT_ID ואת CLOUDFLARE_API_TOKEN.",
+            sender_id, incoming_text,
+        )
+        return created, {"provider": "none", "model": "image-not-configured"}
+
+    usage_date = None
+    try:
+        allowed, reason, usage_date = reserve_image_quota(SPACE_NAME, sender_id)
+    except Exception:
+        app.logger.exception("Image quota reservation failed")
+        created = _send_image_status(
+            service, "יצירת התמונות לא זמינה כרגע. נסו שוב מאוחר יותר.",
+            sender_id, incoming_text,
+        )
+        return created, {"provider": "none", "model": "image-quota-unavailable"}
+
+    if not allowed:
+        messages = {
+            "user_limit": "הגעת למכסה האישית של 3 תמונות ביום. אפשר לנסות שוב מחר.",
+            "space_limit": "מכסת יצירת התמונות היומית של המרחב הסתיימה. נסו שוב מחר.",
+            "database_unavailable": "יצירת התמונות לא זמינה כרגע כי מסד הנתונים אינו מוגדר.",
+        }
+        created = _send_image_status(
+            service, messages.get(reason, "יצירת התמונות לא זמינה כרגע."),
+            sender_id, incoming_text,
+        )
+        return created, {"provider": "none", "model": "image-quota-reached"}
+
+    try:
+        image_bytes = generate_image(prompt)
+        media = MediaIoBaseUpload(
+            io.BytesIO(image_bytes), mimetype="image/jpeg", resumable=False
+        )
+        uploaded = service.media().upload(
+            parent=SPACE_NAME,
+            body={"filename": "ai-generated-image.jpg"},
+            media_body=media,
+        ).execute()
+        created = service.spaces().messages().create(
+            parent=SPACE_NAME,
+            body={
+                "text": "הנה התמונה שביקשת 🎨",
+                "attachment": [uploaded],
+            },
+        ).execute()
+        try:
+            save_exchange(
+                SPACE_NAME, sender_id, incoming_text, "[נוצרה תמונה לפי הבקשה]"
+            )
+        except Exception:
+            app.logger.exception("Could not save generated-image conversation exchange")
+        return created, {"provider": "cloudflare", "model": IMAGE_MODEL}
+    except Exception:
+        release_image_quota(SPACE_NAME, sender_id, usage_date)
+        app.logger.exception("Image generation or Google Chat attachment upload failed")
+        created = _send_image_status(
+            service,
+            "מצטער, לא הצלחתי ליצור או לשלוח את התמונה כרגע. אפשר לנסות שוב בעוד רגע.",
+            sender_id, incoming_text,
+        )
+        return created, {"provider": "cloudflare", "model": IMAGE_MODEL}
+
+
 def run_check_cycle():
     """Fetch new Chat messages and reply. Shared by /check and the poller."""
     global _last_activity_monotonic
@@ -162,6 +259,24 @@ def run_check_cycle():
                 continue
 
             app.logger.info("New incoming Chat message found: %s; generating AI reply", message_name)
+            # Explicit image commands use Cloudflare FLUX and attach the result to Chat.
+            image_prompt = extract_image_prompt(text)
+            if image_prompt is not None:
+                created, image_result = handle_image_request(
+                    service, text, sender_id, image_prompt
+                )
+                created_message_name = created.get("name")
+                if created_message_name:
+                    _processed_message_names.add(created_message_name)
+                _processed_message_names.add(message_name)
+                replied_to.append(msg.get("name"))
+                ai_used.append(image_result)
+                app.logger.info(
+                    "Image request handled: provider=%s model=%s",
+                    image_result["provider"], image_result["model"],
+                )
+                continue
+
             # Load this sender's recent conversation so every provider sees the same context.
             history = get_history(SPACE_NAME, sender_id)
             app.logger.info("Conversation history loaded: messages=%s", len(history))
