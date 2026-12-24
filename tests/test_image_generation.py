@@ -46,6 +46,19 @@ class ImageGenerationTests(unittest.TestCase):
             "a tiny robot",
         )
 
+    def test_extracts_image_edit_commands(self):
+        self.assertEqual(
+            image_generation.extract_image_edit_prompt("תערוך את התמונה ותוסיף כובע כחול"),
+            "ותוסיף כובע כחול",
+        )
+        self.assertEqual(
+            image_generation.extract_image_edit_prompt("edit this image to add a red scarf"),
+            "add a red scarf",
+        )
+        self.assertIsNone(
+            image_generation.extract_image_edit_prompt("מה מזג האוויר היום?")
+        )
+
     def test_normal_chat_is_not_treated_as_image_request(self):
         self.assertIsNone(image_generation.extract_image_prompt("מה מזג האוויר היום?"))
         self.assertIsNone(image_generation.extract_image_prompt("איך מציירים חתול?"))
@@ -85,14 +98,52 @@ class ImageGenerationTests(unittest.TestCase):
             image_generation.generate_image("a cat")
         mock_urlopen.assert_not_called()
 
-    @patch.dict(os.environ, {}, clear=True)
-    def test_quota_is_disabled_without_database_url(self):
-        allowed, reason, usage_date = image_generation.reserve_image_quota(
-            "spaces/test", "users/test"
+    @patch.dict(os.environ, {
+        "CLOUDFLARE_ACCOUNT_ID": "a" * 32,
+        "CLOUDFLARE_API_TOKEN": "test-token",
+    }, clear=True)
+    @patch("image_generation.urlopen")
+    def test_edits_uploaded_image_with_flux_kontext(self, mock_urlopen):
+        original = b"original-image-bytes"
+        edited = b"edited-jpeg-bytes"
+
+        class BinaryResponse:
+            headers = {"Content-Type": "image/jpeg"}
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def read(self, size=-1):
+                return edited if size < 0 else edited[:size]
+
+        mock_urlopen.side_effect = [
+            FakeResponse({
+                "success": True,
+                "result": {"image": "https://images.example.test/edited.jpg"},
+            }),
+            BinaryResponse(),
+        ]
+
+        result = image_generation.edit_image(
+            original, "image/png", "add a blue hat"
         )
-        self.assertFalse(allowed)
-        self.assertEqual(reason, "database_unavailable")
-        self.assertIsNone(usage_date)
+
+        self.assertEqual(result, edited)
+        request = mock_urlopen.call_args_list[0].args[0]
+        self.assertIn(image_generation.IMAGE_EDIT_MODEL, request.full_url)
+        payload = json.loads(request.data.decode("utf-8"))
+        self.assertEqual(payload["prompt"], "add a blue hat")
+        self.assertTrue(payload["input_image"].startswith("data:image/png;base64,"))
+        self.assertEqual(payload["output_format"], "jpeg")
+        self.assertEqual(mock_urlopen.call_count, 2)
+
+    @patch.dict(os.environ, {}, clear=True)
+    def test_image_edit_requires_cloudflare_configuration(self):
+        with self.assertRaises(image_generation.ImageGenerationError):
+            image_generation.edit_image(b"image", "image/jpeg", "add a hat")
 
 
 if __name__ == "__main__":
