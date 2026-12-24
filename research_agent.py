@@ -180,7 +180,7 @@ def run_research(user_question, history_text, planner_call, evaluator_call, sear
         evidence = []
         for index, item in enumerate(sources, 1):
             evidence.append(
-                "[{}] {}\nURL: {}\nPublished: {}\nScore: {}\nSnippet: {}".format(
+                "[{}] {}\nURL: {}\nPublished: {}\nScore: {}\nExtracted page content or search snippet: {}".format(
                     index, item.get("title", ""), item.get("url", ""),
                     item.get("published_date") or "unknown",
                     item.get("score", "unknown"),
