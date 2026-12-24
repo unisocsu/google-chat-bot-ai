@@ -168,8 +168,10 @@ def run_check_cycle():
             ai_result = generate_ai_reply(text, sender_id=sender_id, history=history)
             reply_text = ai_result["text"]
             app.logger.info(
-                "AI reply generated with provider=%s model=%s",
+                "AI reply generated with provider=%s model=%s web_searched=%s web_results=%s",
                 ai_result["provider"], ai_result["model"],
+                ai_result.get("web_searched", False),
+                ai_result.get("web_result_count", 0),
             )
             created = service.spaces().messages().create(
                 parent=SPACE_NAME,
