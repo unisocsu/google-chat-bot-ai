@@ -102,7 +102,7 @@ class AgentPlannerTests(unittest.TestCase):
             "Which Python release is recommended for a new project?"
         )
 
-        mock_search.assert_called_once_with("What is the latest stable version of Python?")
+        mock_search.assert_called_once_with("latest stable Python version")
         self.assertTrue(result["web_searched"])
 
 
