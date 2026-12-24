@@ -104,7 +104,7 @@ class WebSearchTests(unittest.TestCase):
             }},
         })
 
-        result = search_brave("latest artist single")
+        result = search_brave("מה הסינגל האחרון של שולי רנד?")
 
         request = mock_urlopen.call_args.args[0]
         payload = json.loads(request.data.decode("utf-8"))
@@ -112,6 +112,8 @@ class WebSearchTests(unittest.TestCase):
         self.assertEqual(request.get_header("X-subscription-token"), "test-brave-key")
         self.assertEqual(payload["context_threshold_mode"], "balanced")
         self.assertEqual(payload["maximum_number_of_urls"], 8)
+        self.assertEqual(payload["country"], "IL")
+        self.assertEqual(payload["search_lang"], "he")
         self.assertEqual(result["results"][0]["provider"], "brave")
         self.assertEqual(result["results"][0]["published_date"], "2026-12-20")
         self.assertIn("Latest release", result["results"][0]["content"])
