@@ -18,7 +18,11 @@ from image_generation import (
     release_image_quota,
     IMAGE_MODEL,
 )
-from ai_providers import (\n    AIProviderError,\n    generate_image_prompt as generate_flux_prompt,\n    generate_reply_with_metadata as generate_ai_reply,\n)
+from ai_providers import (
+    AIProviderError,
+    generate_image_prompt as generate_flux_prompt,
+    generate_reply_with_metadata as generate_ai_reply,
+)
 from conversation_store import get_history, save_exchange
 
 app = Flask(__name__)
