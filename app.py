@@ -15,8 +15,6 @@ from image_generation import (
     extract_image_prompt,
     generate_image,
     image_generation_configured,
-    reserve_image_quota,
-    release_image_quota,
     IMAGE_MODEL,
 )
 from ai_providers import (
@@ -214,29 +212,6 @@ def handle_image_request(service, incoming_text, sender_id, prompt):
             type(exc).__name__,
         )
 
-    usage_date = None
-    try:
-        allowed, reason, usage_date = reserve_image_quota(SPACE_NAME, sender_id)
-    except Exception:
-        app.logger.exception("Image quota reservation failed")
-        created = _send_image_status(
-            service, "יצירת התמונות לא זמינה כרגע. נסו שוב מאוחר יותר.",
-            sender_id, incoming_text,
-        )
-        return created, {"provider": "none", "model": "image-quota-unavailable"}
-
-    if not allowed:
-        messages = {
-            "user_limit": "הגעת למכסה האישית של 3 תמונות ביום. אפשר לנסות שוב מחר.",
-            "space_limit": "מכסת יצירת התמונות היומית של המרחב הסתיימה. נסו שוב מחר.",
-            "database_unavailable": "יצירת התמונות לא זמינה כרגע כי מסד הנתונים אינו מוגדר.",
-        }
-        created = _send_image_status(
-            service, messages.get(reason, "יצירת התמונות לא זמינה כרגע."),
-            sender_id, incoming_text,
-        )
-        return created, {"provider": "none", "model": "image-quota-reached"}
-
     try:
         image_bytes = generate_image(flux_prompt)
         media = MediaIoBaseUpload(
@@ -262,7 +237,6 @@ def handle_image_request(service, incoming_text, sender_id, prompt):
             app.logger.exception("Could not save generated-image conversation exchange")
         return created, {"provider": "cloudflare", "model": IMAGE_MODEL}
     except Exception:
-        release_image_quota(SPACE_NAME, sender_id, usage_date)
         app.logger.exception("Image generation or Google Chat attachment upload failed")
         created = _send_image_status(
             service,
