@@ -1,0 +1,47 @@
+name: Render keep-alive and chat check
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  call-render:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check Israel Shabbat window
+        id: shabbat
+        shell: bash
+        run: |
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          from datetime import datetime
+          from zoneinfo import ZoneInfo
+
+          now = datetime.now(ZoneInfo("Asia/Jerusalem"))
+          is_friday_after_start = now.weekday() == 4 and (now.hour, now.minute) >= (18, 0)
+          is_saturday_before_end = now.weekday() == 5 and (now.hour, now.minute) < (17, 0)
+          print(f"skip={'true' if is_friday_after_start or is_saturday_before_end else 'false'}")
+          print(f"israel_time={now.isoformat()}")
+          PY
+
+      - name: Call Render
+        if: steps.shabbat.outputs.skip != 'true'
+        env:
+          RENDER_URL: https://google-chat-bot-ai-cw2l.onrender.com
+          RUN_SECRET: ${{ secrets.RUN_SECRET }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Calling Render ping..."
+          curl --fail --silent --show-error --max-time 30 "$RENDER_URL/ping"
+          echo
+          echo "Triggering Google Chat check..."
+          curl --fail --silent --show-error --max-time 60 "$RENDER_URL/check?secret=$RUN_SECRET"
+          echo
+
+      - name: Report skipped Shabbat window
+        if: steps.shabbat.outputs.skip == 'true'
+        run: echo "Skipped; Shabbat pause is active in Asia/Jerusalem."
