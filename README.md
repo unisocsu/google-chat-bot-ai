@@ -107,6 +107,13 @@ The bot can generate and attach an image when a user explicitly asks in Hebrew o
 
 This uses Cloudflare Workers AI `@cf/black-forest-labs/flux-1-schnell` with four inference steps. The bot uploads the generated JPEG to Google Chat and posts it as an attachment. Normal chat messages continue through the existing AI/research flow.
 
+To edit an image uploaded directly to the same Google Chat message, attach a JPEG, PNG, or WebP and include an explicit edit request, for example:
+- `תערוך את התמונה ותוסיף כובע כחול`
+- `edit this image to add a red scarf`
+
+The bot downloads the uploaded attachment through the Google Chat media API, sends the original image and edit instruction to Cloudflare Workers AI `black-forest-labs/flux-1-kontext-pro`, and posts the edited JPEG back to the space. This is actual image-to-image editing, not a fresh text-only generation. The current implementation supports images uploaded directly to Chat (not Drive-file attachments), up to 10 MB, in JPEG, PNG, or WebP format. The original image is passed as base64 data and is not written to application logs or persistent storage. Kontext Pro is billed by Cloudflare at $0.04 per image according to its current model page. Image edits use the same `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` settings as image generation.
+
+
 Configure these Render environment variables:
 - `CLOUDFLARE_ACCOUNT_ID`: your 32-character Cloudflare account ID.
 - `CLOUDFLARE_API_TOKEN`: a Cloudflare API token permitted to run Workers AI models (keep it private; never commit it).
