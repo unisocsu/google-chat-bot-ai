@@ -33,7 +33,7 @@ class ResearchAgentTests(unittest.TestCase):
             search,
         )
 
-        self.assertEqual(search.call_count, 4)
+        self.assertEqual(len(search_calls), 4)
         self.assertEqual(evaluator.call_count, 2)
         self.assertEqual(result["rounds"], 2)
         self.assertTrue(result["enough"])
@@ -116,7 +116,10 @@ class ResearchAgentTests(unittest.TestCase):
             '"assessment":"All aspects covered.","next_queries":[]}',
         ])
 
+        search_calls = []
+
         def search(query):
+            search_calls.append(query)
             return {"results": [
                 {
                     "title": "{} result {}".format(query, index),
