@@ -115,6 +115,70 @@ def _send_image_status(service, text, sender_id, incoming_text):
     return created
 
 
+def _image_followup_prompt(history, current_text):
+    """Turn a clear follow-up to the last generated image into a new FLUX request.
+
+    The conversation store records a private assistant marker only after the image
+    was successfully attached. This prevents unrelated chat messages from being
+    mistaken for image edits.
+    """
+    if not history or len(history) < 2:
+        return None
+
+    last = history[-1]
+    previous_user = next(
+        (item for item in reversed(history[:-1]) if item.get("role") == "user"),
+        None,
+    )
+    if (
+        last.get("role") != "assistant"
+        or "[נוצרה תמונה לפי הבקשה]" not in (last.get("content") or "")
+        or previous_user is None
+    ):
+        return None
+
+    followup = (current_text or "").strip()
+    if not followup:
+        return None
+
+    # Only route recognizable image revisions/retries; ordinary conversation
+    # after an image must continue through the normal AI response pipeline.
+    followup_pattern = re.compile(
+        r"(אבל|יותר|פחות|תוסיף|תוסיפי|תשנה|תשני|שנה|שני|תעשה|תעשי|"
+        r"שיהיה|שיהיו|שיראה|שתראה|כזה|כזאת|אותו|אותה|הפעם|במקום|"
+        r"יורק|יורקת|אש|צבע|רקע|תמונה|תצייר|תיצור|תייצר|"
+        r"לא קיבלתי|לא הגיע|לא רואה|איפה התמונה|"
+        r"make it|more|less|add|change|same|instead|this time|"
+        r"didn.t get|haven.t received|not showing|where is the image)",
+        re.IGNORECASE,
+    )
+    if not followup_pattern.search(followup):
+        return None
+
+    previous_request = (previous_user.get("content") or "").strip()
+    previous_prompt = extract_image_prompt(previous_request) or previous_request
+    if not previous_prompt:
+        return None
+
+    # A delivery complaint means retry the same request; a visual revision
+    # combines the original subject with the requested changes.
+    retry_only = re.search(
+        r"(לא קיבלתי|לא הגיע|לא רואה|איפה התמונה|didn.t get|"
+        r"haven.t received|not showing|where is the image)",
+        followup,
+        re.IGNORECASE,
+    )
+    if retry_only:
+        return previous_prompt[:1800]
+
+    return (
+        "Create a revised image based on the user's previous request. "
+        "Preserve the original subject and its defining characteristics. "
+        "Apply this requested change: " + followup + "\\n"
+        "Original image request: " + previous_prompt
+    )[:1800]
+
+
 def handle_image_request(service, incoming_text, sender_id, prompt):
     """Generate and attach an image, or send a short user-facing status message."""
     if not prompt:
@@ -279,8 +343,16 @@ def run_check_cycle():
                 continue
 
             app.logger.info("New incoming Chat message found: %s; generating AI reply", message_name)
-            # Explicit image commands use Cloudflare FLUX and attach the result to Chat.
+            # Load the sender's history before routing so a clear follow-up to a
+            # successfully generated image (e.g. "make it breathe fire") is also
+            # handled by FLUX rather than answered as ordinary text.
+            history = get_history(SPACE_NAME, sender_id)
+            app.logger.info("Conversation history loaded: messages=%s", len(history))
+
+            # Explicit image commands and contextual image revisions both use FLUX.
             image_prompt = extract_image_prompt(text)
+            if image_prompt is None:
+                image_prompt = _image_followup_prompt(history, text)
             if image_prompt is not None:
                 created, image_result = handle_image_request(
                     service, text, sender_id, image_prompt
@@ -297,9 +369,7 @@ def run_check_cycle():
                 )
                 continue
 
-            # Load this sender's recent conversation so every provider sees the same context.
-            history = get_history(SPACE_NAME, sender_id)
-            app.logger.info("Conversation history loaded: messages=%s", len(history))
+            # Normal chat continues through the configured AI/research pipeline.
             ai_result = generate_ai_reply(text, sender_id=sender_id, history=history)
             reply_text = ai_result["text"]
             app.logger.info(
