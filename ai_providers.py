@@ -52,7 +52,7 @@ def _opaque_user_id(sender_id):
     return hashlib.sha256(source.encode("utf-8")).hexdigest()
 
 
-def _generate_gemini(text, system_prompt, model):
+def _generate_gemini(text, system_prompt, model, history=None):
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
         raise AIProviderError("GEMINI_API_KEY is not configured")
@@ -61,9 +61,14 @@ def _generate_gemini(text, system_prompt, model):
     url = "https://generativelanguage.googleapis.com/v1beta/models/{}:generateContent".format(
         quote(model, safe="-._")
     )
+    contents = []
+    for item in history or []:
+        role = "model" if item.get("role") == "assistant" else "user"
+        contents.append({"role": role, "parts": [{"text": item.get("content", "")}]})
+    contents.append({"role": "user", "parts": [{"text": text}]})
     payload = {
         "systemInstruction": {"parts": [{"text": system_prompt}]},
-        "contents": [{"role": "user", "parts": [{"text": text}]}],
+        "contents": contents,
         "generationConfig": {"temperature": 0.7},
     }
     data = _post_json(url, payload, {"x-goog-api-key": api_key})
@@ -77,7 +82,7 @@ def _generate_gemini(text, system_prompt, model):
     return answer.strip()
 
 
-def _generate_kado(text, system_prompt, model, sender_id):
+def _generate_kado(text, system_prompt, model, sender_id, history=None):
     api_key = os.environ.get("KADO_API_KEY")
     if not api_key:
         raise AIProviderError("KADO_API_KEY is not configured")
@@ -85,10 +90,10 @@ def _generate_kado(text, system_prompt, model, sender_id):
     payload = {
         "model": model or "kado",
         "safety_identifier": _opaque_user_id(sender_id),
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {"role": "user", "content": text},
-        ],
+        "messages": ([{"role": "system", "content": system_prompt}]
+                     + [{"role": item.get("role", "user"), "content": item.get("content", "")}
+                        for item in (history or [])]
+                     + [{"role": "user", "content": text}]),
     }
     data = _post_json(
         "https://api.kado.so/v1/chat/completions",
@@ -110,7 +115,7 @@ def _generate_kado(text, system_prompt, model, sender_id):
     return answer.strip()
 
 
-def generate_reply_with_metadata(incoming_text, sender_id=""):
+def generate_reply_with_metadata(incoming_text, sender_id="", history=None):
     """Try Gemini, retry Gemini after five seconds, then Kado, then Gemini Flash-Lite."""
     system_prompt = os.environ.get("AI_SYSTEM_PROMPT", DEFAULT_SYSTEM_PROMPT)
     primary_model = os.environ.get("AI_MODEL", "").strip() or DEFAULT_GEMINI_MODEL
@@ -128,7 +133,7 @@ def generate_reply_with_metadata(incoming_text, sender_id=""):
             return None
 
     result = attempt("gemini", primary_model,
-                     lambda: _generate_gemini(incoming_text, system_prompt, primary_model))
+                     lambda: _generate_gemini(incoming_text, system_prompt, primary_model, history))
     if result:
         return result
 
@@ -140,12 +145,12 @@ def generate_reply_with_metadata(incoming_text, sender_id=""):
 
     kado_model = os.environ.get("KADO_MODEL", "").strip() or "kado"
     result = attempt("kado", kado_model,
-                     lambda: _generate_kado(incoming_text, system_prompt, kado_model, sender_id))
+                     lambda: _generate_kado(incoming_text, system_prompt, kado_model, sender_id, history))
     if result:
         return result
 
     result = attempt("gemini", fallback_model,
-                     lambda: _generate_gemini(incoming_text, system_prompt, fallback_model))
+                     lambda: _generate_gemini(incoming_text, system_prompt, fallback_model, history))
     if result:
         return result
 
