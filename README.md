@@ -98,6 +98,23 @@ For each source, the agent retains the provider name and publication date where 
 
 Useful diagnostic log events include `research_plan`, `research_round_started`, `research_source` (with provider), `research_evaluation`, `web_search_provider_completed`, `web_search_provider_failed`, and `research_completed`. Logs include queries, source titles, publication dates, URLs, and provider names, but never API keys.
 
+## AI image generation (Cloudflare FLUX)
+
+The bot can generate and attach an image when a user explicitly asks in Hebrew or English, for example:
+- `תצייר לי חתול בחלל`
+- `צור תמונה של עיר עתידנית`
+- `generate an image of a red fox`
+
+This uses Cloudflare Workers AI `@cf/black-forest-labs/flux-1-schnell` with four inference steps. The bot uploads the generated JPEG to Google Chat and posts it as an attachment. Normal chat messages continue through the existing AI/research flow.
+
+Configure these Render environment variables:
+- `CLOUDFLARE_ACCOUNT_ID`: your 32-character Cloudflare account ID.
+- `CLOUDFLARE_API_TOKEN`: a Cloudflare API token permitted to run Workers AI models (keep it private; never commit it).
+
+The feature also requires the existing `DATABASE_URL` PostgreSQL connection, because daily image limits are stored persistently and fail closed if the database is unavailable. Default limits are 3 images per sender and 25 images for the entire Google Chat space per UTC day. Override with `IMAGE_DAILY_USER_LIMIT` and `IMAGE_DAILY_SPACE_LIMIT`. Failed generation or attachment uploads release the reserved quota slot. No image prompt, image bytes, or API token are written to application logs.
+
+Cloudflare Workers AI free allocation is shared across the account, not reserved exclusively for this bot; other Workers AI usage can consume it. The application-level limits are additional guardrails for the chat space.
+
 ## Local checks and running
 
 Run provider unit tests without making network calls:
