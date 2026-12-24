@@ -1,0 +1,35 @@
+name: ACE Music extractor tests
+
+on:
+  push:
+    branches:
+      - feature/ace-music-extractor
+    paths:
+      - "tools/ace-music-extractor/**"
+      - ".github/workflows/ace-music-extractor-tests.yml"
+  pull_request:
+    paths:
+      - "tools/ace-music-extractor/**"
+      - ".github/workflows/ace-music-extractor-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    name: Python unit tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Run extractor tests
+        env:
+          PYTHONPATH: tools/ace-music-extractor
+        run: python -m unittest discover -s tools/ace-music-extractor/tests -v
